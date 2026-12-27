@@ -26,7 +26,7 @@ async function keepUpToDate() {
   const isIdle = () => !player.get().playing && !player.get().loading && !library.get().importing;
   let switching = false;
   const switchIfReady = () => {
-    if (!registration.waiting || switching || !isIdle()) return;
+    if (!registration.active || !registration.waiting || switching || !isIdle()) return;
     switching = true;
     serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
     registration.waiting.postMessage('activate');
