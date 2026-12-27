@@ -14,8 +14,8 @@ Offline prehrávač vlastných nahrávok. Webová appka, ktorá sa na iPhone pri
 
 ### Zverejnenie cez Cloudflare (zadarmo, repozitár ostáva súkromný)
 
-1. [Cloudflare](https://dash.cloudflare.com) → **Workers & Pages** → **Create** → **Import a repository** → vyber `Trax`.
-2. Názov projektu nechaj `trax`, ostatné nemeň, potvrď **Deploy**.
+1. Otvor [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) → **Create application** → **GitHub** a povoľ prístup k repozitáru `Trax`.
+2. Vyber `Trax`. Názov projektu musí byť `trax`, ostatné nemeň. Potvrď **Save and Deploy**.
 
 Nastavenia sú v `wrangler.jsonc`. Každá ďalšia zmena na GitHube sa zverejní sama.
 
