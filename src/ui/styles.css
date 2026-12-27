@@ -72,7 +72,7 @@ small { display: block; color: var(--dim); font-size: 13px; }
 .row-text { min-width: 0; flex: 1; }
 .row-text strong, .row-text small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-text strong { font-weight: 600; }
-/* Long names slide to their end and back */
+/* The long name of the playing song slides to its end and back */
 .marquee > span { white-space: nowrap; }
 .marquee.moving { text-overflow: clip !important; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent); }
 .marquee.moving > span { display: inline-block; padding-right: 14px; animation: slide var(--time) linear infinite alternate; }

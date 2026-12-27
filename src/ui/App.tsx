@@ -266,7 +266,7 @@ function FolderRow({ folder, songs, target, enter, open }: {
           {isCurrent && <Bars playing={playing} label={t('playingFrom')} />}
         </span>
         <span className="row-text">
-          <Marquee text={folder.name} />
+          <strong>{folder.name}</strong>
           <small><b className="badge">{t('album')}</b> {songCount(songs.length)}</small>
         </span>
       </button>
@@ -294,7 +294,7 @@ function SongRow({ song, lifted, open, drag }: {
           {isCurrent && <Bars playing={playing} />}
         </span>
         <span className="row-text">
-          <Marquee text={song.title} />
+          <Marquee text={song.title} active={isCurrent && playing} />
           {details && <small>{details}</small>}
         </span>
       </button>

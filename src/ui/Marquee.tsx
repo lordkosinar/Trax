@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 
-/** One line of text. If it does not fit, it slides to its end and back so all of it can be read. */
-export function Marquee({ text }: { text: string }) {
+/** One line of text. While active, text that does not fit slides to its end and back; otherwise it ends in dots. */
+export function Marquee({ text, active }: { text: string; active: boolean }) {
   const box = useRef<HTMLElement>(null);
   const [hidden, setHidden] = useState(0);
   useLayoutEffect(() => {
+    if (!active) return setHidden(0);
     const element = box.current!;
     const measure = () => {
       const missing = element.firstElementChild!.getBoundingClientRect().width - element.clientWidth;
@@ -14,7 +15,7 @@ export function Marquee({ text }: { text: string }) {
     observer.observe(element);
     measure();
     return () => observer.disconnect();
-  }, [text]);
+  }, [text, active]);
   return (
     <strong
       ref={box}

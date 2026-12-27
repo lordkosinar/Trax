@@ -63,7 +63,7 @@ export function Player({ onShare }: { onShare: (id: string) => void }) {
         >
           <Record spinning={playing} straight={open}><Cover song={song} /></Record>
           <span className="player-text">
-            <Marquee text={song.title} />
+            <Marquee text={song.title} active={playing} />
             <small>{song.artist || song.album}</small>
           </span>
         </button>
