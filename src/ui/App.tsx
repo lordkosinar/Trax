@@ -1,9 +1,11 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { songCount, t } from '../i18n';
-import { commonAlbum, importFiles, library, moveSongs, setSort, sortSongs } from '../library';
+import {
+  commonAlbum, folderCovers, importFiles, library, moveSongs, setSort, sortFolders, sortSongs,
+} from '../library';
 import { play, player } from '../player';
-import type { Song } from '../types';
-import { Cover } from './Cover';
+import type { Folder, Song } from '../types';
+import { Cover, FolderCover } from './Cover';
 import { notify, reportError, toast } from './feedback';
 import { Icon } from './icons';
 import { Marquee } from './Marquee';
@@ -77,9 +79,7 @@ export function App() {
   );
   const shownFolders =
     tab === 'local' && !inFolder
-      ? folders
-          .filter((f) => !query || matches(query, f.name))
-          .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+      ? sortFolders(folders.filter((f) => !query || matches(query, f.name)), sort)
       : [];
   const nothing = !shownSongs.length && !shownFolders.length;
   const canGoBack = page === 'library' && inFolder;
@@ -140,22 +140,14 @@ export function App() {
 
             <ul className="list">
               {shownFolders.map((f) => (
-                <li key={f.id} className={`row folder ${drag?.folderId === f.id ? 'target' : ''}`} data-folder={f.id}>
-                  <button className="row-main" onClick={() => go('local', f.id)}>
-                    <span className="folder-icon"><Icon name="folder" size={24} /></span>
-                    <span className="row-text">
-                      <Marquee text={f.name} />
-                      <small>{songCount(songs.filter((s) => s.folderId === f.id).length)}</small>
-                    </span>
-                  </button>
-                  <button
-                    className="mini"
-                    aria-label={`${t('more')}: ${f.name}`}
-                    onClick={() => openSheet({ type: 'folder', folder: f })}
-                  >
-                    <Icon name="more" />
-                  </button>
-                </li>
+                <FolderRow
+                  key={f.id}
+                  folder={f}
+                  songs={sortSongs(songs.filter((s) => s.folderId === f.id), sort)}
+                  target={drag?.folderId === f.id}
+                  enter={() => go('local', f.id)}
+                  open={openSheet}
+                />
               ))}
               {tab === 'local' && !inFolder && !query && (
                 <li>
@@ -237,6 +229,34 @@ function Toast({ importing }: { importing: { done: number; total: number } | nul
   const text = toast.use((s) => s.text);
   const shown = importing ? t('importing', { a: importing.done, b: importing.total }) : text;
   return <div className={`toast glass ${shown ? 'shown' : ''}`} role="status">{shown}</div>;
+}
+
+function FolderRow({ folder, songs, target, enter, open }: {
+  folder: Folder;
+  songs: Song[];
+  target: boolean;
+  enter: () => void;
+  open: (s: SheetState) => void;
+}) {
+  const covers = folderCovers(songs);
+  return (
+    <li className={`row folder ${target ? 'target' : ''}`} data-folder={folder.id}>
+      <button className="row-main" onClick={enter}>
+        {covers.length ? (
+          <FolderCover covers={covers} />
+        ) : (
+          <span className="folder-icon"><Icon name="folder" size={24} /></span>
+        )}
+        <span className="row-text">
+          <Marquee text={folder.name} />
+          <small><b className="badge">{t('album')}</b> {songCount(songs.length)}</small>
+        </span>
+      </button>
+      <button className="mini" aria-label={`${t('more')}: ${folder.name}`} onClick={() => open({ type: 'folder', folder })}>
+        <Icon name="more" />
+      </button>
+    </li>
+  );
 }
 
 function SongRow({ song, lifted, open, drag }: {

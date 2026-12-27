@@ -78,6 +78,9 @@ small { display: block; color: var(--dim); font-size: 13px; }
 .row.folder { background: rgb(255 255 255 / 0.055); }
 .row.folder.target { background: rgb(242 193 78 / 0.3); transform: scale(1.02); box-shadow: 0 0 0 2px var(--amber); }
 .folder-icon { width: 50px; height: 50px; flex: none; display: grid; place-items: center; border-radius: 15px; background: rgb(255 255 255 / 0.08); color: var(--amber); }
+.cover.mosaic { display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; }
+.mosaic .cover { width: 100%; height: 25px; border-radius: 0; }
+.badge { margin-right: 5px; padding: 1px 7px; border-radius: 8px; font-size: 11px; font-weight: 650; color: var(--amber); background: rgb(242 193 78 / 0.16); }
 .new-folder { width: 100%; gap: 13px; padding: 7px; color: var(--dim); border: 1.5px dashed rgb(255 255 255 / 0.2); }
 .new-folder .folder-icon { color: inherit; }
 

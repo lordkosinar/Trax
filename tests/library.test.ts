@@ -59,6 +59,31 @@ describe('folders', () => {
   });
 });
 
+it('folders follow the newest/oldest switch', () => {
+  const f = (name: string, createdAt: number) => ({ id: name, name, createdAt });
+  const names = (sort: 'newest' | 'oldest') => lib.sortFolders([f('a', 2), f('b', 3), f('c', 1)], sort).map((x) => x.name);
+  expect(names('newest')).toEqual(['b', 'a', 'c']);
+  expect(names('oldest')).toEqual(['c', 'a', 'b']);
+});
+
+it('a folder shows one cover, or four when it mixes albums', async () => {
+  const covers = (...sizes: number[]) =>
+    lib.folderCovers(sizes.map((n) => ({ cover: n ? new Blob(['x'.repeat(n)]) : undefined }) as Song)).map((b) => b.size);
+  expect(covers(0, 5, 5)).toEqual([5]);
+  expect(covers(1, 2, 3)).toEqual([1]);
+  expect(covers(1, 2, 2, 3, 4, 5)).toEqual([1, 2, 3, 4]);
+  expect(covers(0, 0)).toEqual([]);
+});
+
+it('deletes the whole library', async () => {
+  const a = await lib.createFolder('A');
+  await song('x', { folderId: a.id });
+  await song('y');
+  await lib.deleteEverything();
+  expect(library.get()).toMatchObject({ songs: [], folders: [] });
+  for (const store of ['songs', 'folders', 'files'] as const) expect(await (await db).count(store)).toBe(0);
+});
+
 it('a copied song keeps its audio after the original is deleted', async () => {
   await lib.copySong((await song('a')).id, null);
   await lib.deleteSongs([byId('a')!]);

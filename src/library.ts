@@ -44,6 +44,20 @@ export function sortSongs(songs: Song[], sort: Sort): Song[] {
   return [...songs].sort((a, b) => direction * (a.addedAt - b.addedAt) || a.title.localeCompare(b.title));
 }
 
+export function sortFolders(folders: Folder[], sort: Sort): Folder[] {
+  const direction = sort === 'newest' ? -1 : 1;
+  return [...folders].sort((a, b) => direction * (a.createdAt - b.createdAt) || a.name.localeCompare(b.name));
+}
+
+/** Pictures for a folder: its one cover, or four when it mixes songs from at least four albums. */
+export function folderCovers(songs: Song[]): Blob[] {
+  // Two copies of the same cover are separate objects, but have the same size in bytes.
+  const different = new Map<number, Blob>();
+  for (const { cover } of songs) if (cover && !different.has(cover.size)) different.set(cover.size, cover);
+  const covers = [...different.values()];
+  return covers.slice(0, covers.length < 4 ? 1 : 4);
+}
+
 /**
  * What plays together with a song. A folder is a playlist; songs without a folder
  * play only among themselves. Where the song was tapped does not matter.
@@ -193,6 +207,13 @@ export async function copySong(id: string, folderId: string | null) {
   const copy: Song = { ...findSong(id)!, id: newId(), folderId, addedAt: Date.now(), fav: false };
   set({ songs: [...get().songs, copy] });
   await (await db).put('songs', copy);
+}
+
+/** Empties the library. The original files outside Trax are not touched. */
+export async function deleteEverything() {
+  await deleteSongs(get().songs);
+  set({ folders: [] });
+  await (await db).clear('folders');
 }
 
 let onRemoved: (ids: string[]) => void = () => {};

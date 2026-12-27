@@ -11,9 +11,15 @@ function coverUrl(blob: Blob) {
 const NO_COVER = './no-cover.png';
 export const tintOf = (song: Song): RGB => song.tint ?? [128, 128, 138];
 
-export function Cover({ song }: { song: Song }) {
+export const Cover = ({ song }: { song: Song }) => <Picture cover={song.cover} />;
+
+export function FolderCover({ covers }: { covers: Blob[] }) {
+  if (covers.length === 1) return <Picture cover={covers[0]} />;
+  return <span className="cover mosaic">{covers.map((c, i) => <Picture key={i} cover={c} />)}</span>;
+}
+
+function Picture({ cover }: { cover?: Blob }) {
   const [broken, setBroken] = useState<Blob | null>(null);
-  const { cover } = song;
   const [, reload] = useState(0);
   // Safari sometimes loses a picture that came from storage; a fresh copy in memory brings it back.
   const repair = async () => {
