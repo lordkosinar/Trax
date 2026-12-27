@@ -6,10 +6,12 @@ import {
 } from '../library';
 import type { Folder, Song } from '../types';
 import { notify, reportError } from './feedback';
+import type { PickKind } from './picker';
 import { ConfirmOption, Option, Sheet } from './Sheet';
 
 export type SheetState =
   | { type: 'add' }
+  | { type: 'waiting'; kind: PickKind }
   | { type: 'newFolder' }
   | { type: 'folder'; folder: Folder }
   | { type: 'album'; name: string; songs: Song[] }
@@ -19,7 +21,7 @@ export type SheetState =
 export interface SheetActions {
   open: (sheet: SheetState) => void;
   close: () => void;
-  pickFiles: (kind: 'files' | 'folder') => void;
+  pickFiles: (kind: PickKind) => void;
 }
 
 /** iOS can pick whole folders since version 18.4. */
@@ -28,6 +30,7 @@ const canPickFolders = 'webkitdirectory' in HTMLInputElement.prototype;
 export function CurrentSheet({ sheet, ...actions }: SheetActions & { sheet: SheetState }) {
   const songs = library.use((s) => s.songs);
   if (sheet.type === 'add') return <AddSheet {...actions} />;
+  if (sheet.type === 'waiting') return <WaitingSheet kind={sheet.kind} {...actions} />;
   if (sheet.type === 'newFolder') return <NewFolderSheet {...actions} />;
   if (sheet.type === 'folder') return <FolderSheet folder={sheet.folder} {...actions} />;
   if (sheet.type === 'album') return <AlbumSheet name={sheet.name} songs={sheet.songs} {...actions} />;
@@ -48,6 +51,16 @@ function AddSheet({ close, pickFiles }: SheetActions) {
       />
       <Option icon="file" label={t('addSong')} hint={t('addSongHint')} onClick={() => pickFiles('files')} />
       {canPickFolders && <p className="note">{t('addFolderDrive')}</p>}
+    </Sheet>
+  );
+}
+
+/** Seen once the Files picker closes, while iOS is still preparing what was picked. */
+function WaitingSheet({ kind, close, pickFiles }: SheetActions & { kind: PickKind }) {
+  return (
+    <Sheet title={t('waiting')} subtitle={t('waitingText')} onClose={close}>
+      <div className="progress" />
+      <Option icon="folder" label={t('pickAgain')} hint={t('pickAgainHint')} onClick={() => pickFiles(kind)} />
     </Sheet>
   );
 }

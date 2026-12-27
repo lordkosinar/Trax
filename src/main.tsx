@@ -6,6 +6,7 @@ import { App } from './ui/App';
 import { reportError } from './ui/feedback';
 import './ui/styles.css';
 import { keepFullHeight } from './ui/viewport';
+import { picker } from './ui/picker';
 
 document.documentElement.lang = language;
 setErrorHandler(reportError);
@@ -25,7 +26,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) keepUpToDate().catch(c
 async function keepUpToDate() {
   const { serviceWorker } = navigator;
   const registration = await serviceWorker.register('./sw.js');
-  const isIdle = () => !player.get().playing && !player.get().loading && !library.get().importing;
+  const isIdle = () => !player.get().playing && !player.get().loading && !library.get().importing && !picker.get().waiting;
   let switching = false;
   const switchIfReady = () => {
     if (!registration.active || !registration.waiting || switching || !isIdle()) return;

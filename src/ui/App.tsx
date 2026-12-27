@@ -9,6 +9,7 @@ import { Cover, FolderCover } from './Cover';
 import { notify, reportError, toast } from './feedback';
 import { Icon } from './icons';
 import { Marquee } from './Marquee';
+import { picker, pickFiles, type PickKind } from './picker';
 import { Player } from './Player';
 import { Settings } from './Settings';
 import { CurrentSheet, type SheetState } from './sheets';
@@ -34,8 +35,7 @@ export function App() {
   const [page, setPage] = useState<'library' | 'settings'>('library');
   const [menu, setMenu] = useState(false);
   const [sheet, setSheet] = useState<SheetState | null>(null);
-  const files = useRef<HTMLInputElement>(null);
-  const directory = useRef<HTMLInputElement>(null);
+  const waiting = picker.use((s) => s.waiting);
   const openSheet = useCallback((s: SheetState) => setSheet(s), []);
 
   const { drag, handlers } = useSongDrag((song, target) => {
@@ -50,11 +50,19 @@ export function App() {
     scrollTo(0, 0);
   };
 
-  const onFiles = async (list: FileList | null) => {
-    const picked = [...(list ?? [])];
-    setSheet(null);
-    if (!picked.length) return;
+  const pick = (kind: PickKind) => {
     const target = tab === 'local' ? folderId : null;
+    pickFiles({
+      kind,
+      accept: kind === 'files' ? AUDIO_TYPES : undefined,
+      onFiles: (picked) => void addFiles(picked, target),
+      onCancel: () => setSheet((open) => (open?.type === 'waiting' ? { type: 'add' } : open)),
+    });
+    setSheet({ type: 'waiting', kind });
+  };
+
+  const addFiles = async (picked: File[], target: string | null) => {
+    setSheet((open) => (open?.type === 'waiting' ? null : open));
     try {
       const added = await importFiles(picked, target);
       notify(added.length ? t('imported', { n: songCount(added.length) }) : t('errNoAudio'));
@@ -101,7 +109,7 @@ export function App() {
               <button className="sort" onClick={() => setSort(sort === 'newest' ? 'oldest' : 'newest').catch(reportError)}>
                 <Icon name="sort" size={16} /> {t(sort)}
               </button>
-              <button className="round accent" onClick={() => openSheet({ type: 'add' })} aria-label={t('add')}>
+              <button className="round accent" onClick={() => openSheet(waiting ? { type: 'waiting', kind: waiting } : { type: 'add' })} aria-label={t('add')}>
                 <Icon name="plus" />
               </button>
             </>
@@ -175,7 +183,7 @@ export function App() {
               <div className="empty">
                 <h2>{t('emptyTitle')}</h2>
                 <p>{t('emptyText')}</p>
-                <button className="primary" onClick={() => openSheet({ type: 'add' })}>{t('add')}</button>
+                <button className="primary" onClick={() => openSheet(waiting ? { type: 'waiting', kind: waiting } : { type: 'add' })}>{t('add')}</button>
               </div>
             )}
           </main>
@@ -208,7 +216,7 @@ export function App() {
           sheet={sheet}
           open={openSheet}
           close={() => setSheet(null)}
-          pickFiles={(kind) => (kind === 'files' ? files : directory).current?.click()}
+          pickFiles={pick}
         />
       )}
       {drag && (
@@ -216,18 +224,14 @@ export function App() {
           <Cover song={drag.song} /> {drag.song.title}
         </div>
       )}
-      <Toast importing={importing} />
-      <input ref={files} type="file" multiple hidden accept={AUDIO_TYPES}
-        onChange={(e) => { void onFiles(e.target.files); e.target.value = ''; }} />
-      <input ref={directory} type="file" multiple hidden {...{ webkitdirectory: '' }}
-        onChange={(e) => { void onFiles(e.target.files); e.target.value = ''; }} />
+      <Toast importing={importing} waiting={!!waiting && !sheet} />
     </EdgeSwipe>
   );
 }
 
-function Toast({ importing }: { importing: { done: number; total: number } | null }) {
+function Toast({ importing, waiting }: { importing: { done: number; total: number } | null; waiting: boolean }) {
   const text = toast.use((s) => s.text);
-  const shown = importing ? t('importing', { a: importing.done, b: importing.total }) : text;
+  const shown = importing ? t('importing', { a: importing.done, b: importing.total }) : text || (waiting ? t('waiting') : '');
   return <div className={`toast glass ${shown ? 'shown' : ''}`} role="status">{shown}</div>;
 }
 

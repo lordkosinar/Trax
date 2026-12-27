@@ -91,8 +91,16 @@ export function pickCoverFile<T extends { name: string }>(images: T[]): T | unde
 const parentOf = (file: File) => file.webkitRelativePath.split('/').at(-2) ?? '';
 const directoryOf = (file: File) => file.webkitRelativePath.split('/').slice(0, -1).join('/');
 
-/** Files picked as a whole folder land in a folder of the same name. Returns the new songs. */
-export async function importFiles(files: File[], folderId: string | null): Promise<Song[]> {
+let lastImport: Promise<unknown> = Promise.resolve();
+
+/** Files picked as a whole folder land in a folder of the same name. Returns the new songs. Imports run one by one. */
+export function importFiles(files: File[], folderId: string | null): Promise<Song[]> {
+  const result = lastImport.then(() => runImport(files, folderId));
+  lastImport = result.catch(() => {});
+  return result;
+}
+
+async function runImport(files: File[], folderId: string | null): Promise<Song[]> {
   const audio = files
     .filter((f) => isAudioName(f.name) || f.type.startsWith('audio/'))
     // Added from last to first, so that "newest first" shows an album in its own order.

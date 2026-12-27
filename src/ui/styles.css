@@ -194,3 +194,8 @@ small { display: block; color: var(--dim); font-size: 13px; }
   .marquee.moving > span { white-space: normal; animation: none; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* No known length: iOS does not say how far it is */
+.progress { height: 4px; margin: 6px 4px 16px; border-radius: 2px; background: rgb(255 255 255 / 0.12); overflow: hidden; }
+.progress::after { content: ''; display: block; width: 35%; height: 100%; border-radius: 2px; background: var(--amber); animation: progress 1.4s ease-in-out infinite alternate; }
+@keyframes progress { from { translate: 0; } to { translate: 186%; } }
