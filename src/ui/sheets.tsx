@@ -159,15 +159,18 @@ function SongSheet({ song, open, close }: SheetActions & { song: Song }) {
   const [target, setTarget] = useState<'move' | 'copy' | null>(null);
 
   if (target) {
-    const choose = (folderId: string | null, name: string) => {
+    const choose = (folderId: string | null, name = '') => {
+      const message = folderId
+        ? t(target === 'move' ? 'movedTo' : 'copiedTo', { f: name })
+        : t(target === 'move' ? 'movedOut' : 'copiedOut');
       (target === 'move' ? moveSongs([song.id], folderId) : copySong(song.id, folderId))
-        .then(() => notify(t(target === 'move' ? 'movedTo' : 'copiedTo', { f: name })))
+        .then(() => notify(message))
         .catch(reportError);
       close();
     };
     return (
       <Sheet title={t(target === 'move' ? 'moveTo' : 'copyTo')} subtitle={song.title} onClose={close}>
-        {song.folderId && <Option icon="file" label={t('noFolder')} onClick={() => choose(null, t('noFolder'))} />}
+        {song.folderId && <Option icon="file" label={t('noFolder')} onClick={() => choose(null)} />}
         {[...folders]
           .filter((f) => f.id !== song.folderId)
           .sort((a, b) => a.name.localeCompare(b.name))

@@ -185,7 +185,7 @@ export function App() {
       <Player onShare={(id) => openSheet({ type: 'share', id })} />
 
       <aside className="menu glass" inert={!menu} aria-label={t('menu')}>
-        <p className="brand">Trax</p>
+        <p className="brand"><img src="./icon-192.png" alt="" width={52} height={52} /> Trax</p>
         {(['library', 'settings'] as const).map((x) => (
           <button
             key={x}
@@ -231,6 +231,15 @@ function Toast({ importing }: { importing: { done: number; total: number } | nul
   return <div className={`toast glass ${shown ? 'shown' : ''}`} role="status">{shown}</div>;
 }
 
+/** Marks what is playing; stands still while paused. */
+function Bars({ playing, label }: { playing: boolean; label?: string }) {
+  return (
+    <span className={`bars ${playing ? 'moving' : ''}`} role={label && 'img'} aria-label={label}>
+      <i /><i /><i />
+    </span>
+  );
+}
+
 function FolderRow({ folder, songs, target, enter, open }: {
   folder: Folder;
   songs: Song[];
@@ -239,14 +248,19 @@ function FolderRow({ folder, songs, target, enter, open }: {
   open: (s: SheetState) => void;
 }) {
   const covers = folderCovers(songs);
+  const isCurrent = player.use((s) => songs.some((x) => x.id === s.current));
+  const playing = player.use((s) => s.playing);
   return (
-    <li className={`row folder ${target ? 'target' : ''}`} data-folder={folder.id}>
+    <li className={`row folder ${isCurrent ? 'current' : ''} ${target ? 'target' : ''}`} data-folder={folder.id}>
       <button className="row-main" onClick={enter}>
-        {covers.length ? (
-          <FolderCover covers={covers} />
-        ) : (
-          <span className="folder-icon"><Icon name="folder" size={24} /></span>
-        )}
+        <span className="cover-box">
+          {covers.length ? (
+            <FolderCover covers={covers} />
+          ) : (
+            <span className="folder-icon"><Icon name="folder" size={24} /></span>
+          )}
+          {isCurrent && <Bars playing={playing} label={t('playingFrom')} />}
+        </span>
         <span className="row-text">
           <Marquee text={folder.name} />
           <small><b className="badge">{t('album')}</b> {songCount(songs.length)}</small>
@@ -273,7 +287,7 @@ function SongRow({ song, lifted, open, drag }: {
       <button className="row-main" onClick={() => play(song.id)} {...drag}>
         <span className="cover-box">
           <Cover song={song} />
-          {isCurrent && <span className={`bars ${playing ? 'moving' : ''}`}><i /><i /><i /></span>}
+          {isCurrent && <Bars playing={playing} />}
         </span>
         <span className="row-text">
           <Marquee text={song.title} />
