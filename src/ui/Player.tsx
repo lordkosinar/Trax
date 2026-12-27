@@ -6,6 +6,7 @@ import { Cover, tintOf } from './Cover';
 import { reportError } from './feedback';
 import { Icon } from './icons';
 import { Marquee } from './Marquee';
+import { Record } from './Record';
 
 export function Player({ onShare }: { onShare: (id: string) => void }) {
   const current = player.use((s) => s.current);
@@ -32,12 +33,12 @@ export function Player({ onShare }: { onShare: (id: string) => void }) {
 
   const playButton = (big: boolean) => (
     <button
-      className={big ? 'play-big' : 'mini'}
+      className={`play ${big ? 'big' : ''}`}
       onClick={toggle}
       aria-label={t(playing ? 'pause' : 'play')}
       tabIndex={big === open ? 0 : -1}
     >
-      {loading ? <span className="spinner" /> : <Icon name={playing ? 'pause' : 'play'} size={big ? 30 : 24} />}
+      {loading ? <span className="spinner" /> : <Icon name={playing ? 'pause' : 'play'} size={big ? 30 : 22} />}
     </button>
   );
 
@@ -60,7 +61,7 @@ export function Player({ onShare }: { onShare: (id: string) => void }) {
           aria-expanded={open}
           aria-label={`${song.title}. ${t(open ? 'collapse' : 'expand')}`}
         >
-          <Cover song={song} />
+          <Record spinning={playing} straight={open}><Cover song={song} /></Record>
           <span className="player-text">
             <Marquee text={song.title} />
             <small>{song.artist || song.album}</small>
