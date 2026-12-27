@@ -5,6 +5,7 @@ import { player, restoreSession, setErrorHandler } from './player';
 import { App } from './ui/App';
 import { reportError } from './ui/feedback';
 import './ui/styles.css';
+import { keepFullHeight } from './ui/viewport';
 
 document.documentElement.lang = language;
 setErrorHandler(reportError);
@@ -13,6 +14,7 @@ async function boot() {
   await loadLibrary();
   await restoreSession();
   createRoot(document.getElementById('root')!).render(<App />);
+  keepFullHeight();
   await rescanCovers();
 }
 boot().catch(reportError);

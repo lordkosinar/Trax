@@ -25,9 +25,14 @@ small { display: block; color: var(--dim); font-size: 13px; }
 
 /* Soft lights behind the glass */
 .shell { min-height: 100dvh; touch-action: pan-y; }
+/* In the installed app iOS uses the whole screen only if the page asks for all of it. */
+@media (display-mode: standalone) { html, body, .shell { min-height: 100vh; } }
+.remeasuring * { transition: none !important; }
 .shell::before {
   content: ''; position: fixed; inset: 0; z-index: -1;
   background:
+    /* Ends in the plain background colour, the only thing iOS can paint below the page. */
+    linear-gradient(to top, var(--bg), transparent 120px),
     radial-gradient(60% 40% at 100% 85%, rgb(170 128 30 / 0.34), transparent),
     radial-gradient(60% 40% at 0% 100%, rgb(30 120 110 / 0.34), transparent),
     radial-gradient(55% 32% at 0% 0%, rgb(66 90 170 / 0.3), transparent),
