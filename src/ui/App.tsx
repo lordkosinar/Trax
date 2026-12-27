@@ -94,6 +94,7 @@ export function App() {
 
   return (
     <EdgeSwipe enabled={!drag && !sheet} open={menu} onChange={setMenu}>
+      <Lights />
       <div className={`app ${hasPlayer ? 'has-player' : ''}`} inert={menu || !!sheet}>
         <header className="top">
           <button
@@ -233,6 +234,12 @@ function Toast({ importing, waiting }: { importing: { done: number; total: numbe
   const text = toast.use((s) => s.text);
   const shown = importing ? t('importing', { a: importing.done, b: importing.total }) : text || (waiting ? t('waiting') : '');
   return <div className={`toast glass ${shown ? 'shown' : ''}`} role="status">{shown}</div>;
+}
+
+/** The coloured background; stands still while paused. */
+function Lights() {
+  const playing = player.use((s) => s.playing);
+  return <div className={`lights ${playing ? 'moving' : ''}`} aria-hidden="true"><i /><i /><i /></div>;
 }
 
 /** Marks what is playing; stands still while paused. */
