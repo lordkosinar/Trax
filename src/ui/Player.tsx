@@ -1,26 +1,24 @@
 import { useRef, useState, type PointerEvent } from 'react';
-import { providerName } from '../cloud';
 import { formatTime, t } from '../i18n';
-import { findTrack, library, toggleFavorite } from '../library';
+import { library, toggleFavorite } from '../library';
 import { clock, cycleRepeat, next, player, previous, seek, toggle } from '../player';
-import type { TrackKey } from '../types';
 import { Cover, tintOf } from './Cover';
 import { reportError } from './feedback';
 import { Icon } from './icons';
+import { Marquee } from './Marquee';
 
-export function Player({ onShare }: { onShare: (key: TrackKey) => void }) {
+export function Player({ onShare }: { onShare: (id: string) => void }) {
   const current = player.use((s) => s.current);
   const playing = player.use((s) => s.playing);
   const loading = player.use((s) => s.loading);
   const repeat = player.use((s) => s.repeat);
-  library.use((s) => s.songs);
-  library.use((s) => s.cloud);
+  const songs = library.use((s) => s.songs);
   // Opens and closes only by the person's own tap or swipe, never because the song changed.
   const [open, setOpen] = useState(false);
   const swipe = useRef<{ y: number; moved: boolean } | null>(null);
 
-  const track = current ? findTrack(current) : undefined;
-  if (!track) return null;
+  const song = songs.find((s) => s.id === current);
+  if (!song) return null;
 
   const onPointerDown = (e: PointerEvent) => {
     swipe.current = (e.target as HTMLElement).closest('.timeline') ? null : { y: e.clientY, moved: false };
@@ -46,7 +44,7 @@ export function Player({ onShare }: { onShare: (key: TrackKey) => void }) {
   return (
     <section
       className={`player glass ${open ? 'open' : ''}`}
-      style={{ '--tint': tintOf(track).join(' ') } as React.CSSProperties}
+      style={{ '--tint': tintOf(song).join(' ') } as React.CSSProperties}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onClickCapture={(e) => {
@@ -60,12 +58,12 @@ export function Player({ onShare }: { onShare: (key: TrackKey) => void }) {
           className="player-title"
           onClick={() => setOpen(!open)}
           aria-expanded={open}
-          aria-label={`${track.title}. ${t(open ? 'collapse' : 'expand')}`}
+          aria-label={`${song.title}. ${t(open ? 'collapse' : 'expand')}`}
         >
-          <Cover track={track} />
+          <Cover song={song} />
           <span className="player-text">
-            <strong>{track.title}</strong>
-            <small>{track.artist || (track.item ? providerName[track.item.provider] : t('local'))}</small>
+            <Marquee text={song.title} />
+            <small>{song.artist || song.album}</small>
           </span>
         </button>
         <div className="player-side when-closed" inert={open}>
@@ -75,14 +73,14 @@ export function Player({ onShare }: { onShare: (key: TrackKey) => void }) {
         </div>
         <div className="player-side when-open" inert={!open}>
           <button
-            className={`mini ${track.fav ? 'active' : ''}`}
-            aria-pressed={track.fav}
-            aria-label={t(track.fav ? 'removeFavorite' : 'addFavorite')}
-            onClick={() => toggleFavorite(track.key).catch(reportError)}
+            className={`mini ${song.fav ? 'active' : ''}`}
+            aria-pressed={song.fav}
+            aria-label={t(song.fav ? 'removeFavorite' : 'addFavorite')}
+            onClick={() => toggleFavorite(song).catch(reportError)}
           >
-            <Icon name="heart" filled={track.fav} />
+            <Icon name="heart" filled={song.fav} />
           </button>
-          <button className="mini" onClick={() => onShare(track.key)} aria-label={t('share')}><Icon name="share" /></button>
+          <button className="mini" onClick={() => onShare(song.id)} aria-label={t('share')}><Icon name="share" /></button>
           <button className="round" onClick={() => setOpen(false)} aria-label={t('collapse')}><Icon name="down" size={20} /></button>
         </div>
       </div>

@@ -1,28 +1,20 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { providerName } from '../cloud';
-import { cloudStatus } from '../cloud/auth';
-import { songCount, t, type TextKey } from '../i18n';
-import {
-  cancelDownload, download, downloadCloudFolder, downloadedCopy, importFiles, library, localKey, moveSong,
-  refreshCloud, removeDownload, setSort, sortTracks, trackOfItem, trackOfSong, type Track,
-} from '../library';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { songCount, t } from '../i18n';
+import { commonAlbum, importFiles, library, moveSongs, setSort, sortSongs } from '../library';
 import { play, player } from '../player';
-import type { Origin, Provider } from '../types';
+import type { Song } from '../types';
 import { Cover } from './Cover';
 import { notify, reportError, toast } from './feedback';
-import { Icon, type IconName } from './icons';
+import { Icon } from './icons';
+import { Marquee } from './Marquee';
 import { Player } from './Player';
 import { Settings } from './Settings';
-import { CurrentSheet, startConnect, type SheetState } from './sheets';
+import { CurrentSheet, type SheetState } from './sheets';
 import { useSongDrag } from './useSongDrag';
 
-type Tab = 'local' | Provider | 'icloud' | 'favorites';
-const tabs: Tab[] = ['local', 'dropbox', 'drive', 'icloud', 'favorites'];
-const tabName = (tab: Tab) =>
-  tab === 'local' || tab === 'favorites' ? t(tab) : tab === 'drive' ? 'Drive' : tab === 'dropbox' ? 'Dropbox' : 'iCloud';
-const isProvider = (tab: Tab): tab is Provider => tab === 'dropbox' || tab === 'drive';
+type Tab = 'local' | 'favorites';
+const tabs: Tab[] = ['local', 'favorites'];
 
-const originText: Record<Origin, TextKey> = { dropbox: 'fromDropbox', drive: 'fromDrive', icloud: 'fromIcloud' };
 const AUDIO_TYPES = 'audio/*,.mp3,.m4a,.aac,.wav,.aif,.aiff,.flac,.ogg,.opus,.caf';
 
 const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent);
@@ -31,51 +23,27 @@ const isInstalled = matchMedia('(display-mode: standalone)').matches;
 const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase();
 const matches = (query: string, ...texts: string[]) => texts.some((x) => plain(x).includes(plain(query)));
 
-function countBy<K>(keys: K[]): Map<K, number> {
-  const counts = new Map<K, number>();
-  for (const k of keys) counts.set(k, (counts.get(k) ?? 0) + 1);
-  return counts;
-}
-
 export function App() {
-  const state = library.use((s) => s);
-  const status = cloudStatus.use((s) => s);
+  const { songs, folders, sort, ready, importing } = library.use((s) => s);
   const hasPlayer = player.use((s) => s.current !== null);
   const [tab, setTab] = useState<Tab>('local');
-  /** Id of a local folder or name of a cloud folder. */
-  const [folder, setFolder] = useState<string | null>(null);
+  const [folderId, setFolderId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [page, setPage] = useState<'library' | 'settings'>('library');
   const [menu, setMenu] = useState(false);
   const [sheet, setSheet] = useState<SheetState | null>(null);
-  const [refreshing, setRefreshing] = useState<Provider | null>(null);
   const files = useRef<HTMLInputElement>(null);
   const directory = useRef<HTMLInputElement>(null);
   const openSheet = useCallback((s: SheetState) => setSheet(s), []);
 
-  const { drag, handlers } = useSongDrag((track, folderId) => {
-    const target = state.folders.find((f) => f.id === folderId);
-    if (!track.song || !target) return;
-    moveSong(track.song.id, folderId).then(() => notify(t('movedTo', { f: target.name }))).catch(reportError);
+  const { drag, handlers } = useSongDrag((song, target) => {
+    const name = folders.find((f) => f.id === target)?.name;
+    if (name) moveSongs([song.id], target).then(() => notify(t('movedTo', { f: name }))).catch(reportError);
   });
 
-  const refresh = useCallback((p: Provider) => {
-    setRefreshing(p);
-    refreshCloud(p).catch(reportError).finally(() => setRefreshing(null));
-  }, []);
-  const connectedTab = isProvider(tab) && status[tab] === 'on' ? tab : null;
-  useEffect(() => {
-    if (connectedTab && navigator.onLine) refresh(connectedTab);
-  }, [connectedTab, refresh]);
-
-  const go = (next: Tab) => {
+  const go = (next: Tab, folder: string | null = null) => {
     setTab(next);
-    setFolder(null);
-    setQuery('');
-    scrollTo(0, 0);
-  };
-  const enter = (id: string | null) => {
-    setFolder(id);
+    setFolderId(folder);
     setQuery('');
     scrollTo(0, 0);
   };
@@ -84,75 +52,54 @@ export function App() {
     const picked = [...(list ?? [])];
     setSheet(null);
     if (!picked.length) return;
-    const localFolder = tab === 'local' ? folder : null;
+    const target = tab === 'local' ? folderId : null;
     try {
-      const n = await importFiles(picked, { folderId: localFolder, origin: tab === 'icloud' ? 'icloud' : null });
-      notify(n ? t('imported', { n: songCount(n) }) : t('errNoAudio'));
-      if (n && tab !== 'icloud' && tab !== 'local') go('local');
+      const added = await importFiles(picked, target);
+      notify(added.length ? t('imported', { n: songCount(added.length) }) : t('errNoAudio'));
+      const loose = added.length > 0 && added.every((s) => s.folderId === null);
+      const album = loose ? commonAlbum(added) : null;
+      if (album) setSheet({ type: 'album', name: album, songs: added });
+      if (tab !== 'local') go('local');
     } catch (error) {
       reportError(error);
     }
   };
 
-  // ---------- What the current tab shows ----------
-  const localFolder = tab === 'local' && folder ? state.folders.find((f) => f.id === folder) : undefined;
-  const cloudItems = isProvider(tab) ? state.cloud.filter((x) => x.provider === tab) : [];
-  let tracks: Track[] = [];
-  if (tab === 'local') {
-    tracks = state.songs
-      .filter((s) => (folder ? s.folderId === folder : query ? true : s.folderId === null))
-      .map(trackOfSong);
-  } else if (tab === 'icloud') {
-    tracks = state.songs.filter((s) => s.origin === 'icloud').map(trackOfSong);
-  } else if (tab === 'favorites') {
-    tracks = [...state.songs.map(trackOfSong), ...state.cloud.map(trackOfItem)].filter((x) => x.fav);
-  } else {
-    tracks = cloudItems.filter((x) => (folder !== null ? x.folder === folder : query ? true : !x.folder)).map(trackOfItem);
-  }
-  if (query) {
-    tracks = tracks.filter((x) =>
-      matches(query, x.title, x.artist, x.album, x.song?.fileName ?? x.item?.name ?? ''),
-    );
-  }
-  tracks = sortTracks(tracks, state.sort);
-
-  let folders: { id: string; name: string; count: number }[] = [];
-  if (folder === null) {
-    if (tab === 'local') {
-      const counts = countBy(state.songs.map((s) => s.folderId));
-      folders = state.folders.map((f) => ({ id: f.id, name: f.name, count: counts.get(f.id) ?? 0 }));
-    } else if (isProvider(tab)) {
-      const counts = countBy(cloudItems.map((x) => x.folder).filter(Boolean));
-      folders = [...counts].map(([name, count]) => ({ id: name, name, count }));
-    }
-    folders = folders
-      .filter((f) => !query || matches(query, f.name))
-      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  }
-
-  const nothing = !tracks.length && !folders.length;
-  const title = page === 'settings' ? t('settings') : (localFolder?.name ?? folder ?? t('library'));
-  const canSwipeMenu = !drag && !sheet;
+  const folder = folders.find((f) => f.id === folderId);
+  const inFolder = tab === 'local' && !!folder;
+  const shownSongs = sortSongs(
+    songs.filter((s) => {
+      if (query && !matches(query, s.title, s.artist, s.album, s.fileName)) return false;
+      if (tab === 'favorites') return s.fav;
+      return inFolder ? s.folderId === folderId : !!query || s.folderId === null;
+    }),
+    sort,
+  );
+  const shownFolders =
+    tab === 'local' && !inFolder
+      ? folders
+          .filter((f) => !query || matches(query, f.name))
+          .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+      : [];
+  const nothing = !shownSongs.length && !shownFolders.length;
+  const canGoBack = page === 'library' && inFolder;
 
   return (
-    <EdgeSwipe enabled={canSwipeMenu} open={menu} onChange={setMenu}>
+    <EdgeSwipe enabled={!drag && !sheet} open={menu} onChange={setMenu}>
       <div className={`app ${hasPlayer ? 'has-player' : ''}`} inert={menu || !!sheet}>
         <header className="top">
           <button
             className="round"
-            onClick={() => (folder !== null && page === 'library' ? enter(null) : setMenu(true))}
-            aria-label={t(folder !== null && page === 'library' ? 'back' : 'menu')}
+            onClick={() => (canGoBack ? go('local') : setMenu(true))}
+            aria-label={t(canGoBack ? 'back' : 'menu')}
           >
-            <Icon name={folder !== null && page === 'library' ? 'back' : 'menu'} />
+            <Icon name={canGoBack ? 'back' : 'menu'} />
           </button>
-          <h1>{title}</h1>
+          <h1>{page === 'settings' ? t('settings') : inFolder ? folder.name : t('library')}</h1>
           {page === 'library' && (
             <>
-              <button
-                className="sort"
-                onClick={() => setSort(state.sort === 'newest' ? 'oldest' : 'newest').catch(reportError)}
-              >
-                <Icon name="sort" size={16} /> {t(state.sort)}
+              <button className="sort" onClick={() => setSort(sort === 'newest' ? 'oldest' : 'newest').catch(reportError)}>
+                <Icon name="sort" size={16} /> {t(sort)}
               </button>
               <button className="round accent" onClick={() => openSheet({ type: 'add' })} aria-label={t('add')}>
                 <Icon name="plus" />
@@ -162,13 +109,13 @@ export function App() {
         </header>
 
         {page === 'settings' ? (
-          <Settings open={openSheet} />
+          <Settings />
         ) : (
           <main>
             <nav className="tabs">
               {tabs.map((x) => (
                 <button key={x} className={`tab ${x}`} aria-current={x === tab ? 'page' : undefined} onClick={() => go(x)}>
-                  {tabName(x)}
+                  {t(x)}
                 </button>
               ))}
             </nav>
@@ -187,64 +134,30 @@ export function App() {
               )}
             </div>
 
-            {isIos && !isInstalled && tab === 'local' && !folder && (
+            {isIos && !isInstalled && tab === 'local' && !inFolder && (
               <aside className="hint"><strong>{t('installTitle')}</strong><p>{t('installText')}</p></aside>
             )}
 
-            {connectedTab && (
-              <div className="cloud-bar">
-                <span role="status">{refreshing === connectedTab ? t('loadingCloud') : songCount(cloudItems.length)}</span>
-                {folder ? (
-                  <button
-                    className="pill-button"
-                    onClick={() => downloadCloudFolder(connectedTab, folder).catch(reportError)}
-                  >
-                    <Icon name="download" size={16} /> {t('downloadFolder')}
-                  </button>
-                ) : (
-                  <button className="pill-button" disabled={!!refreshing} onClick={() => refresh(connectedTab)}>
-                    <Icon name="refresh" size={16} /> {t('refresh')}
-                  </button>
-                )}
-              </div>
-            )}
-
-            {isProvider(tab) && !connectedTab && (
-              <Empty title={t('connectTitle', { p: providerName[tab] })} text={t('connectText', { p: providerName[tab] })}>
-                <button className="primary" onClick={() => startConnect(tab, openSheet)}>
-                  {t(status[tab] === 'expired' ? 'reconnect' : 'connect')}
-                </button>
-              </Empty>
-            )}
-            {tab === 'icloud' && !query && (
-              <Empty title={t('icloudTitle')} text={t('icloudText')}>
-                <button className="primary" onClick={() => files.current?.click()}>{t('icloudPick')}</button>
-              </Empty>
-            )}
-
             <ul className="list">
-              {folders.map((f) => (
-                <li
-                  key={f.id}
-                  className={`row folder ${drag?.folderId === f.id ? 'target' : ''}`}
-                  data-folder={tab === 'local' ? f.id : undefined}
-                >
-                  <button className="row-main" onClick={() => enter(f.id)}>
+              {shownFolders.map((f) => (
+                <li key={f.id} className={`row folder ${drag?.folderId === f.id ? 'target' : ''}`} data-folder={f.id}>
+                  <button className="row-main" onClick={() => go('local', f.id)}>
                     <span className="folder-icon"><Icon name="folder" size={24} /></span>
-                    <span className="row-text"><strong>{f.name}</strong><small>{songCount(f.count)}</small></span>
+                    <span className="row-text">
+                      <Marquee text={f.name} />
+                      <small>{songCount(songs.filter((s) => s.folderId === f.id).length)}</small>
+                    </span>
                   </button>
-                  {tab === 'local' && (
-                    <button
-                      className="mini"
-                      aria-label={`${t('more')}: ${f.name}`}
-                      onClick={() => openSheet({ type: 'folder', folder: state.folders.find((x) => x.id === f.id)! })}
-                    >
-                      <Icon name="more" />
-                    </button>
-                  )}
+                  <button
+                    className="mini"
+                    aria-label={`${t('more')}: ${f.name}`}
+                    onClick={() => openSheet({ type: 'folder', folder: f })}
+                  >
+                    <Icon name="more" />
+                  </button>
                 </li>
               ))}
-              {tab === 'local' && folder === null && !query && (
+              {tab === 'local' && !inFolder && !query && (
                 <li>
                   <button className="row new-folder" onClick={() => openSheet({ type: 'newFolder' })}>
                     <span className="folder-icon"><Icon name="folderPlus" size={24} /></span>
@@ -252,33 +165,32 @@ export function App() {
                   </button>
                 </li>
               )}
-              {tracks.map((track) => (
-                <TrackRow
-                  key={track.key}
-                  track={track}
-                  lifted={drag?.track.key === track.key}
+              {shownSongs.map((song) => (
+                <SongRow
+                  key={song.id}
+                  song={song}
+                  lifted={drag?.song.id === song.id}
                   open={openSheet}
-                  drag={tab === 'local' && folder === null ? handlers(track) : undefined}
+                  drag={tab === 'local' && !inFolder ? handlers(song) : undefined}
                 />
               ))}
             </ul>
 
-            {state.ready && query && nothing && <p className="nothing">{t('noResults', { q: query })}</p>}
-            {state.ready && !query && nothing && tab === 'local' && (
-              folder ? <p className="nothing">{t('emptyFolder')}</p> : null
-            )}
-            {state.ready && !query && tab === 'local' && !folder && !state.songs.length && (
-              <Empty title={t('emptyTitle')} text={t('emptyText')}>
+            {ready && query && nothing && <p className="nothing">{t('noResults', { q: query })}</p>}
+            {ready && !query && inFolder && nothing && <p className="nothing">{t('emptyFolder')}</p>}
+            {ready && !query && tab === 'favorites' && nothing && <p className="nothing">{t('emptyFavorites')}</p>}
+            {ready && !query && tab === 'local' && !inFolder && !songs.length && (
+              <div className="empty">
+                <h2>{t('emptyTitle')}</h2>
+                <p>{t('emptyText')}</p>
                 <button className="primary" onClick={() => openSheet({ type: 'add' })}>{t('add')}</button>
-              </Empty>
+              </div>
             )}
-            {!query && nothing && tab === 'favorites' && <p className="nothing">{t('emptyFavorites')}</p>}
-            {!query && nothing && connectedTab && !refreshing && <p className="nothing">{t('emptyCloud')}</p>}
           </main>
         )}
       </div>
 
-      <Player onShare={(key) => openSheet({ type: 'share', key })} />
+      <Player onShare={(id) => openSheet({ type: 'share', id })} />
 
       <aside className="menu glass" inert={!menu} aria-label={t('menu')}>
         <p className="brand">Trax</p>
@@ -293,7 +205,7 @@ export function App() {
               setMenu(false);
             }}
           >
-            <Icon name={(x === 'library' ? 'file' : 'settings') satisfies IconName} /> <span>{t(x)}</span>
+            <Icon name={x === 'library' ? 'file' : 'settings'} /> <span>{t(x)}</span>
           </button>
         ))}
       </aside>
@@ -309,25 +221,15 @@ export function App() {
       )}
       {drag && (
         <div className="ghost glass" style={{ translate: `${drag.x}px ${drag.y}px` }}>
-          <Cover track={drag.track} /> {drag.track.title}
+          <Cover song={drag.song} /> {drag.song.title}
         </div>
       )}
-      <Toast importing={state.importing} />
+      <Toast importing={importing} />
       <input ref={files} type="file" multiple hidden accept={AUDIO_TYPES}
         onChange={(e) => { void onFiles(e.target.files); e.target.value = ''; }} />
       <input ref={directory} type="file" multiple hidden {...{ webkitdirectory: '' }}
         onChange={(e) => { void onFiles(e.target.files); e.target.value = ''; }} />
     </EdgeSwipe>
-  );
-}
-
-function Empty({ title, text, children }: { title: string; text: string; children: ReactNode }) {
-  return (
-    <div className="empty">
-      <h2>{title}</h2>
-      <p>{text}</p>
-      {children}
-    </div>
   );
 }
 
@@ -337,67 +239,33 @@ function Toast({ importing }: { importing: { done: number; total: number } | nul
   return <div className={`toast glass ${shown ? 'shown' : ''}`} role="status">{shown}</div>;
 }
 
-function TrackRow({ track, lifted, open, drag }: {
-  track: Track;
+function SongRow({ song, lifted, open, drag }: {
+  song: Song;
   lifted: boolean;
   open: (s: SheetState) => void;
   drag?: ReturnType<ReturnType<typeof useSongDrag>['handlers']>;
 }) {
-  const isCurrent = player.use((s) => s.current === track.key);
+  const isCurrent = player.use((s) => s.current === song.id);
   const playing = player.use((s) => s.playing);
-  const progress = library.use((s) => s.downloads[track.key]);
-  const copy = track.item ? downloadedCopy(track.key) : undefined;
-  const details = [track.artist, track.album].filter(Boolean).join(' · ');
-  const label = track.song?.origin ? t(originText[track.song.origin]) : '';
+  const details = [song.artist, song.album].filter(Boolean).join(' · ');
   return (
     <li className={`row ${isCurrent ? 'current' : ''} ${lifted ? 'lifted' : ''}`}>
-      <button className="row-main" onClick={() => play(track.key)} {...drag}>
+      <button className="row-main" onClick={() => play(song.id)} {...drag}>
         <span className="cover-box">
-          <Cover track={track} />
+          <Cover song={song} />
           {isCurrent && <span className={`bars ${playing ? 'moving' : ''}`}><i /><i /><i /></span>}
         </span>
         <span className="row-text">
-          <strong>{track.title}</strong>
+          <Marquee text={song.title} />
           {details && <small>{details}</small>}
-          {label && <small className={`origin ${track.song!.origin}`}>{label}</small>}
         </span>
       </button>
-      {track.item && (
-        progress !== undefined ? (
-          <button
-            className="mini progress"
-            style={{ '--done': `${progress * 100}%` } as React.CSSProperties}
-            onClick={() => cancelDownload(track.key)}
-            aria-label={`${t('cancelDownload')}: ${track.title}`}
-          >
-            <Icon name="close" size={14} />
-          </button>
-        ) : (
-          <button
-            className={`mini ${copy ? 'active' : ''}`}
-            onClick={() => (copy ? removeDownload(track.key) : download(track.key)).catch(reportError)}
-            aria-label={`${t(copy ? 'removeDownload' : 'download')}: ${track.title}`}
-          >
-            <Icon name={copy ? 'check' : 'download'} size={20} />
-          </button>
-        )
-      )}
-      <button
-        className="mini"
-        onClick={() => open({ type: 'share', key: track.key })}
-        aria-label={`${t('share')}: ${track.title}`}
-      >
+      <button className="mini" onClick={() => open({ type: 'share', id: song.id })} aria-label={`${t('share')}: ${song.title}`}>
         <Icon name="share" size={20} />
       </button>
-      {track.song && (
-        <button
-          className="mini"
-          onClick={() => open({ type: 'track', key: localKey(track.song!.id) })}
-          aria-label={`${t('more')}: ${track.title}`}
-        >
-          <Icon name="more" />
-        </button>
-      )}
+      <button className="mini" onClick={() => open({ type: 'song', id: song.id })} aria-label={`${t('more')}: ${song.title}`}>
+        <Icon name="more" />
+      </button>
     </li>
   );
 }

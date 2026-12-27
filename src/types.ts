@@ -1,9 +1,4 @@
-export type Provider = 'dropbox' | 'drive';
-export type Origin = Provider | 'icloud';
 export type RGB = [number, number, number];
-
-/** `local:<song id>`, `dropbox:<file id>` or `drive:<file id>`. */
-export type TrackKey = string;
 
 export interface Tags {
   title: string;
@@ -24,29 +19,12 @@ export interface Song extends Tags {
   size: number;
   addedAt: number;
   fav: boolean;
-  origin: Origin | null;
-  /** Set only on the copy made by downloading a cloud file: that file's key. */
-  cloudKey: TrackKey | null;
-  /** Where this audio already exists online, so sharing needs no new upload. */
-  remote: { provider: Provider; id: string } | null;
 }
 
 export interface Folder {
   id: string;
   name: string;
   createdAt: number;
-}
-
-export interface CloudItem extends Partial<Tags> {
-  key: TrackKey;
-  provider: Provider;
-  remoteId: string;
-  name: string;
-  /** Name of the folder the file sits in; '' = top level. */
-  folder: string;
-  size: number;
-  modified: number;
-  fav: boolean;
 }
 
 export type Repeat = 'off' | 'all' | 'one';

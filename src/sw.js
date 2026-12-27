@@ -8,7 +8,11 @@ self.addEventListener('install', (event) => {
   );
 });
 
-// No skipWaiting: a new version takes over on the next launch, never in the middle of a song.
+// A new version waits until the page says that nothing is playing (see main.tsx).
+self.addEventListener('message', (event) => {
+  if (event.data === 'activate') self.skipWaiting();
+});
+
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches

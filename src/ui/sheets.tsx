@@ -1,25 +1,20 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { clouds, providerName, providerOfLink } from '../cloud';
-import { cloudStatus, connect, getClientId, redirectUri, setClientId } from '../cloud/auth';
 import { songCount, t } from '../i18n';
 import {
-  copySong, createFolder, createLink, deleteFolder, deleteSongs, findTrack, folderNamed, getAudio,
-  importLink, library, localKey, moveSong, renameFolder, toggleFavorite, type Track,
+  copySong, createFolder, deleteFolder, deleteSongs, folderNamed, getAudio, library, moveSongs, renameFolder,
+  toggleFavorite,
 } from '../library';
-import { play } from '../player';
-import type { Folder, Provider, TrackKey } from '../types';
-import { describeError, notify, reportError } from './feedback';
-import { Icon } from './icons';
+import type { Folder, Song } from '../types';
+import { notify, reportError } from './feedback';
 import { ConfirmOption, Option, Sheet } from './Sheet';
 
 export type SheetState =
   | { type: 'add' }
-  | { type: 'link' }
   | { type: 'newFolder' }
   | { type: 'folder'; folder: Folder }
-  | { type: 'track'; key: TrackKey }
-  | { type: 'share'; key: TrackKey }
-  | { type: 'setup'; provider: Provider };
+  | { type: 'album'; name: string; songs: Song[] }
+  | { type: 'song'; id: string }
+  | { type: 'share'; id: string };
 
 export interface SheetActions {
   open: (sheet: SheetState) => void;
@@ -27,46 +22,57 @@ export interface SheetActions {
   pickFiles: (kind: 'files' | 'folder') => void;
 }
 
-export const canPickFolders = 'webkitdirectory' in HTMLInputElement.prototype;
+/** iOS can pick whole folders since version 18.4. */
+const canPickFolders = 'webkitdirectory' in HTMLInputElement.prototype;
 
 export function CurrentSheet({ sheet, ...actions }: SheetActions & { sheet: SheetState }) {
-  switch (sheet.type) {
-    case 'add':
-      return <AddSheet {...actions} />;
-    case 'link':
-      return <LinkSheet {...actions} />;
-    case 'newFolder':
-      return <NewFolderSheet {...actions} />;
-    case 'folder':
-      return <FolderSheet folder={sheet.folder} {...actions} />;
-    case 'track':
-      return <TrackSheet trackKey={sheet.key} {...actions} />;
-    case 'share':
-      return <ShareSheet trackKey={sheet.key} {...actions} />;
-    case 'setup':
-      return <SetupSheet provider={sheet.provider} {...actions} />;
-  }
+  const songs = library.use((s) => s.songs);
+  if (sheet.type === 'add') return <AddSheet {...actions} />;
+  if (sheet.type === 'newFolder') return <NewFolderSheet {...actions} />;
+  if (sheet.type === 'folder') return <FolderSheet folder={sheet.folder} {...actions} />;
+  if (sheet.type === 'album') return <AlbumSheet name={sheet.name} songs={sheet.songs} {...actions} />;
+  const song = songs.find((s) => s.id === sheet.id);
+  if (!song) return null;
+  return sheet.type === 'song' ? <SongSheet song={song} {...actions} /> : <ShareSheet song={song} {...actions} />;
 }
 
-function AddSheet({ open, close, pickFiles }: SheetActions) {
+function AddSheet({ close, pickFiles }: SheetActions) {
   return (
-    <Sheet title={t('add')} onClose={close}>
-      <Option icon="file" label={t('addFiles')} hint={t('addFilesHint')} onClick={() => pickFiles('files')} />
-      {canPickFolders && (
-        <Option icon="folder" label={t('addFolder')} hint={t('addFolderHint')} onClick={() => pickFiles('folder')} />
-      )}
-      <Option icon="link" label={t('addLink')} hint={t('addLinkHint')} onClick={() => open({ type: 'link' })} />
+    <Sheet title={t('add')} subtitle={t('addHint')} onClose={close}>
+      <Option
+        icon="folder"
+        label={t('addFolder')}
+        hint={t(canPickFolders ? 'addFolderHint' : 'addFolderOld')}
+        disabled={!canPickFolders}
+        onClick={() => pickFiles('folder')}
+      />
+      <Option icon="file" label={t('addSong')} hint={t('addSongHint')} onClick={() => pickFiles('files')} />
+      {canPickFolders && <p className="note">{t('addFolderDrive')}</p>}
     </Sheet>
   );
 }
 
-function TextForm({ label, placeholder, initial = '', button, note, busy, onSubmit }: {
+/** Songs picked one by one that turn out to be an album. */
+function AlbumSheet({ name, songs, close }: SheetActions & { name: string; songs: Song[] }) {
+  const group = async () => {
+    close();
+    const folder = await createFolder(name);
+    await moveSongs(songs.map((s) => s.id), folder.id);
+    notify(t('movedTo', { f: folder.name }));
+  };
+  return (
+    <Sheet title={t('albumTitle')} subtitle={t('albumText', { n: songCount(songs.length), a: name })} onClose={close}>
+      <Option icon="folderPlus" label={t('albumYes', { a: name })} onClick={() => group().catch(reportError)} />
+      <Option icon="file" label={t('albumNo')} onClick={close} />
+    </Sheet>
+  );
+}
+
+function TextForm({ label, initial = '', button, note, onSubmit }: {
   label: string;
-  placeholder?: string;
   initial?: string;
   button: string;
   note?: (value: string) => string | undefined;
-  busy?: boolean;
   onSubmit: (value: string) => void;
 }) {
   const [value, setValue] = useState(initial);
@@ -75,51 +81,24 @@ function TextForm({ label, placeholder, initial = '', button, note, busy, onSubm
   const hint = note?.(value);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (value.trim() && !busy) onSubmit(value.trim());
+    if (value.trim()) onSubmit(value.trim());
   };
   return (
     <form className="text-form" onSubmit={submit}>
       <input
         ref={input}
         aria-label={label}
-        placeholder={placeholder ?? label}
+        placeholder={label}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         autoComplete="off"
         autoCorrect="off"
       />
       {hint && <p className="note">{hint}</p>}
-      <button className="primary" disabled={!value.trim() || busy}>
-        {busy ? <span className="spinner" /> : button}
+      <button className="primary" disabled={!value.trim()}>
+        {button}
       </button>
     </form>
-  );
-}
-
-function LinkSheet({ close }: SheetActions) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const submit = async (link: string) => {
-    const provider = providerOfLink(link);
-    if (provider && cloudStatus.get()[provider] !== 'on') {
-      return setError(t('errLinkConnect', { p: providerName[provider] }));
-    }
-    setBusy(true);
-    setError('');
-    try {
-      const song = await importLink(link);
-      close();
-      play(localKey(song.id));
-    } catch (e) {
-      setError(describeError(e));
-      setBusy(false);
-    }
-  };
-  return (
-    <Sheet title={t('addLink')} subtitle={t('addLinkHint')} onClose={close}>
-      <TextForm label={t('pasteLink')} button={t('openAndPlay')} busy={busy} onSubmit={submit} />
-      {error && <p className="note error" role="alert">{error}</p>}
-    </Sheet>
   );
 }
 
@@ -175,26 +154,19 @@ function FolderSheet({ folder, close }: SheetActions & { folder: Folder }) {
   );
 }
 
-const subtitleOf = (track: Track) => [track.artist, track.album].filter(Boolean).join(' · ');
-
-function TrackSheet({ trackKey, open, close }: SheetActions & { trackKey: TrackKey }) {
-  library.use((s) => s.songs);
+function SongSheet({ song, open, close }: SheetActions & { song: Song }) {
   const folders = library.use((s) => s.folders);
   const [target, setTarget] = useState<'move' | 'copy' | null>(null);
-  const track = findTrack(trackKey);
-  if (!track?.song) return null;
-  const { song } = track;
 
   if (target) {
     const choose = (folderId: string | null, name: string) => {
-      const action = target === 'move' ? moveSong : copySong;
-      action(song.id, folderId)
+      (target === 'move' ? moveSongs([song.id], folderId) : copySong(song.id, folderId))
         .then(() => notify(t(target === 'move' ? 'movedTo' : 'copiedTo', { f: name })))
         .catch(reportError);
       close();
     };
     return (
-      <Sheet title={t(target === 'move' ? 'moveTo' : 'copyTo')} subtitle={track.title} onClose={close}>
+      <Sheet title={t(target === 'move' ? 'moveTo' : 'copyTo')} subtitle={song.title} onClose={close}>
         {song.folderId && <Option icon="file" label={t('noFolder')} onClick={() => choose(null, t('noFolder'))} />}
         {[...folders]
           .filter((f) => f.id !== song.folderId)
@@ -209,18 +181,18 @@ function TrackSheet({ trackKey, open, close }: SheetActions & { trackKey: TrackK
     );
   }
   return (
-    <Sheet title={track.title} subtitle={subtitleOf(track)} onClose={close}>
+    <Sheet title={song.title} subtitle={[song.artist, song.album].filter(Boolean).join(' · ')} onClose={close}>
       <Option
         icon="heart"
-        label={t(track.fav ? 'removeFavorite' : 'addFavorite')}
+        label={t(song.fav ? 'removeFavorite' : 'addFavorite')}
         onClick={() => {
-          toggleFavorite(trackKey).catch(reportError);
+          toggleFavorite(song).catch(reportError);
           close();
         }}
       />
       <Option icon="move" label={t('moveTo')} onClick={() => setTarget('move')} />
       <Option icon="copy" label={t('copyTo')} onClick={() => setTarget('copy')} />
-      <Option icon="share" label={t('share')} onClick={() => open({ type: 'share', key: trackKey })} />
+      <Option icon="share" label={t('share')} onClick={() => open({ type: 'share', id: song.id })} />
       <ConfirmOption
         label={t('delete')}
         confirm={t('confirmDelete')}
@@ -233,129 +205,28 @@ function TrackSheet({ trackKey, open, close }: SheetActions & { trackKey: TrackK
   );
 }
 
-function ShareSheet({ trackKey, open, close }: SheetActions & { trackKey: TrackKey }) {
-  library.use((s) => s.songs);
-  const status = cloudStatus.use((s) => s);
-  const [link, setLink] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+function ShareSheet({ song, close }: SheetActions & { song: Song }) {
   const [file, setFile] = useState<File | null>(null);
-  const [copied, setCopied] = useState(false);
-  const track = findTrack(trackKey);
-  const song = track?.song;
-
+  const [failed, setFailed] = useState(false);
   // Read ahead: the system share sheet opens only straight from a tap.
   useEffect(() => {
-    if (!song || !navigator.canShare) return;
-    getAudio(trackKey)
+    getAudio(song.id)
       .then((blob) => {
         const f = new File([blob], song.fileName, { type: blob.type });
-        if (navigator.canShare({ files: [f] })) setFile(f);
+        if (navigator.canShare?.({ files: [f] })) setFile(f);
+        else setFailed(true);
       })
-      .catch(() => {});
-  }, [song?.fileId, trackKey]);
-
-  if (!track) return null;
-  const share = (data: ShareData) =>
-    navigator.share(data).catch((e: DOMException) => e.name !== 'AbortError' && reportError(e));
-
-  const makeLink = async (provider: Provider) => {
-    if (status[provider] !== 'on') return startConnect(provider, open);
-    setBusy(true);
-    setError('');
-    try {
-      setLink(await createLink(track, provider));
-    } catch (e) {
-      setError(describeError(e));
-    }
-    setBusy(false);
-  };
-
-  const providers = track.item ? [track.item.provider] : (Object.keys(clouds) as Provider[]);
+      .catch(() => setFailed(true));
+  }, [song.id, song.fileName]);
+  const share = () =>
+    navigator
+      .share({ files: [file!] })
+      .then(close)
+      .catch((e: DOMException) => e.name !== 'AbortError' && reportError(e));
   return (
-    <Sheet title={t('share')} subtitle={track.title} onClose={close}>
-      {busy ? (
-        <p className="busy" role="status"><span className="spinner" /> {t('uploading')}</p>
-      ) : link ? (
-        <>
-          <p className="link-box">{link}</p>
-          <div className="two">
-            <button
-              className="secondary"
-              onClick={() => navigator.clipboard.writeText(link).then(() => setCopied(true)).catch(reportError)}
-            >
-              <Icon name={copied ? 'check' : 'copy'} size={18} /> {t(copied ? 'copied' : 'copyLink')}
-            </button>
-            {'share' in navigator && (
-              <button className="primary" onClick={() => share({ title: track.title, url: link })}>
-                <Icon name="send" size={18} /> {t('send')}
-              </button>
-            )}
-          </div>
-        </>
-      ) : (
-        <>
-          {file && (
-            <Option icon="send" label={t('shareFile')} hint={t('shareFileHint')} onClick={() => share({ files: [file] })} />
-          )}
-          {providers.map((p) => (
-            <Option
-              key={p}
-              icon="link"
-              label={t('shareLinkVia', { p: providerName[p] })}
-              hint={
-                status[p] !== 'on'
-                  ? t(status[p] === 'expired' ? 'expired' : 'notConnected')
-                  : t(track.item || song?.remote?.provider === p ? 'shareReadyHint' : 'shareUploadHint')
-              }
-              onClick={() => void makeLink(p)}
-            />
-          ))}
-          <p className="note">{t('sharePublic')}</p>
-        </>
-      )}
-      {error && <p className="note error" role="alert">{error}</p>}
-    </Sheet>
-  );
-}
-
-/** Goes to the sign-in page, or asks for the app key first when none is set. */
-export function startConnect(provider: Provider, open: SheetActions['open']) {
-  if (getClientId(provider)) connect(provider).catch(reportError);
-  else open({ type: 'setup', provider });
-}
-
-const consoles: Record<Provider, string> = {
-  dropbox: 'https://www.dropbox.com/developers/apps',
-  drive: 'https://console.cloud.google.com/apis/credentials',
-};
-
-function SetupSheet({ provider, close }: SheetActions & { provider: Provider }) {
-  const p = providerName[provider];
-  const [copied, setCopied] = useState(false);
-  return (
-    <Sheet title={t('setupTitle', { p })} onClose={close}>
-      <p className="note">{t(provider === 'dropbox' ? 'setupDropbox' : 'setupDrive')}</p>
-      <a className="link-box" href={consoles[provider]} target="_blank" rel="noreferrer">
-        {provider === 'dropbox' ? 'Dropbox App Console' : 'Google Cloud Console'}
-      </a>
-      <button
-        className="link-box"
-        aria-label={`${t('setupAddress')}: ${redirectUri()}`}
-        onClick={() => navigator.clipboard.writeText(redirectUri()).then(() => setCopied(true)).catch(reportError)}
-      >
-        <span>{redirectUri()}</span>
-        <Icon name={copied ? 'check' : 'copy'} size={18} />
-      </button>
-      <TextForm
-        label={provider === 'dropbox' ? 'App key' : 'Client ID'}
-        initial={getClientId(provider)}
-        button={t('setupContinue')}
-        onSubmit={(id) => {
-          setClientId(provider, id);
-          connect(provider).catch(reportError);
-        }}
-      />
+    <Sheet title={t('share')} subtitle={song.title} onClose={close}>
+      <Option icon="send" label={t('shareFile')} hint={t('shareFileHint')} disabled={!file} onClick={share} />
+      {failed && <p className="note error" role="alert">{t('shareFailed')}</p>}
     </Sheet>
   );
 }

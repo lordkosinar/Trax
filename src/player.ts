@@ -1,12 +1,12 @@
 import { db } from './db';
-import { findTrack, getAudio, library, queueFor, setRemovedHandler } from './library';
+import { findSong, getAudio, library, queueFor, setRemovedHandler } from './library';
 import { createStore } from './store';
-import type { Repeat, TrackKey } from './types';
+import type { Repeat } from './types';
 
 interface PlayerState {
-  current: TrackKey | null;
+  current: string | null;
   /** Fixed when play is tapped; moving songs around later does not change it. */
-  queue: TrackKey[];
+  queue: string[];
   playing: boolean;
   loading: boolean;
   repeat: Repeat;
@@ -33,9 +33,9 @@ audio.preload = 'auto';
 const SILENCE =
   'data:audio/wav;base64,UklGRlQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YTAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIA=';
 
-let loadedKey: TrackKey | null = null;
+let loadedKey: string | null = null;
 let url: string | null = null;
-let ready: { key: TrackKey; url: string } | null = null;
+let ready: { key: string; url: string } | null = null;
 /** Increases with every new request, so that a slow, outdated one can be dropped. */
 let request = 0;
 let unlocked = false;
@@ -54,12 +54,12 @@ function unlock() {
 
 /** Next (or previous) song that still exists. null = the queue is at its end. */
 export function neighbour(
-  queue: TrackKey[],
-  current: TrackKey,
+  queue: string[],
+  current: string,
   step: 1 | -1,
   wrap: boolean,
-  exists: (key: TrackKey) => boolean,
-): TrackKey | null {
+  exists: (key: string) => boolean,
+): string | null {
   const start = queue.indexOf(current);
   for (let n = 1; n <= queue.length; n++) {
     const raw = start + n * step;
@@ -71,17 +71,17 @@ export function neighbour(
 }
 
 const step = (direction: 1 | -1, wrap: boolean, from = get().current) =>
-  from ? neighbour(get().queue, from, direction, wrap, (k) => !!findTrack(k)) : null;
+  from ? neighbour(get().queue, from, direction, wrap, (k) => !!findSong(k)) : null;
 
 /** Points the element at a song. Stays synchronous: iOS allows nothing slower on a locked phone. */
-function start(key: TrackKey, source: string, from = 0) {
+function start(key: string, source: string, from = 0) {
   if (url && url !== source) URL.revokeObjectURL(url);
   url = source;
   loadedKey = key;
   audio.src = source;
   if (from) audio.addEventListener('loadedmetadata', () => (audio.currentTime = from), { once: true });
   set({ current: key, loading: false });
-  clock.set({ position: from, duration: findTrack(key)?.duration ?? 0 });
+  clock.set({ position: from, duration: findSong(key)?.duration ?? 0 });
   updateMediaSession();
   void saveSession();
   audio.play().catch((error: DOMException) => {
@@ -92,7 +92,7 @@ function start(key: TrackKey, source: string, from = 0) {
   void prepareNext();
 }
 
-/** Loads the following song in advance, so it can follow without a gap or a network wait. */
+/** Loads the following song in advance, so it can follow without a gap. */
 async function prepareNext() {
   const key = step(1, get().repeat !== 'off');
   if (ready?.key === key) return;
@@ -108,7 +108,7 @@ async function prepareNext() {
   }
 }
 
-async function load(key: TrackKey, from = 0) {
+async function load(key: string, from = 0) {
   const mine = ++request;
   if (ready?.key === key) {
     const { url: source } = ready;
@@ -118,7 +118,7 @@ async function load(key: TrackKey, from = 0) {
   audio.pause();
   const before = { current: get().current, clock: clock.get() };
   set({ current: key, loading: true });
-  clock.set({ position: from, duration: findTrack(key)?.duration ?? 0 });
+  clock.set({ position: from, duration: findSong(key)?.duration ?? 0 });
   try {
     const blob = await getAudio(key);
     if (mine === request) start(key, URL.createObjectURL(blob), from);
@@ -130,13 +130,13 @@ async function load(key: TrackKey, from = 0) {
   }
 }
 
-export function play(key: TrackKey) {
-  const track = findTrack(key);
-  if (!track) return;
+export function play(key: string) {
+  const song = findSong(key);
+  if (!song) return;
   unlock();
   if (key === get().current && key === loadedKey) return toggle();
   const { queue } = get();
-  set({ queue: queueFor(track) });
+  set({ queue: queueFor(song) });
   load(key).catch((error) => {
     set({ queue });
     onError(error);
@@ -212,7 +212,7 @@ async function advance() {
   let key = step(1, get().repeat === 'all');
   if (key && key === loadedKey) return restart();
   let failure: unknown;
-  // Songs that cannot be loaded (cloud only, no signal) are skipped, once around the queue at most.
+  // Songs that cannot be read are skipped, once around the queue at most.
   for (let tries = get().queue.length; key && tries > 0; tries--) {
     try {
       await load(key);
@@ -264,7 +264,7 @@ let artwork: string | null = null;
 
 function updateMediaSession() {
   if (!('mediaSession' in navigator)) return;
-  const track = get().current && findTrack(get().current!);
+  const track = get().current && findSong(get().current!);
   if (!track) return;
   if (artwork) URL.revokeObjectURL(artwork);
   artwork = track.cover ? URL.createObjectURL(track.cover) : null;
@@ -275,7 +275,7 @@ function updateMediaSession() {
     artwork: [
       artwork
         ? { src: artwork, sizes: '512x512', type: 'image/jpeg' }
-        : { src: new URL('icon-512.png', document.baseURI).href, sizes: '512x512', type: 'image/png' },
+        : { src: new URL('no-cover.png', document.baseURI).href, sizes: '512x512', type: 'image/png' },
     ],
   });
 }
@@ -289,8 +289,13 @@ function updatePosition() {
   });
 }
 
-if ('mediaSession' in navigator) {
-  const on = (action: MediaSessionAction, handler: MediaSessionActionHandler) => {
+/**
+ * iOS forgets buttons registered before the page is the one "now playing" and shows a plain
+ * ±10 s skip instead. So they are registered again whenever playback starts or the app returns.
+ */
+function registerButtons() {
+  if (!('mediaSession' in navigator)) return;
+  const on = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
     try {
       navigator.mediaSession.setActionHandler(action, handler);
     } catch {
@@ -299,10 +304,24 @@ if ('mediaSession' in navigator) {
   };
   on('play', () => void audio.play().catch(() => {}));
   on('pause', () => audio.pause());
-  on('nexttrack', next);
-  on('previoustrack', previous);
   on('seekto', (d) => d.seekTime != null && seek(d.seekTime));
+  // iOS has room for one pair only: skipping by seconds would push out previous and next.
+  on('seekbackward', null);
+  on('seekforward', null);
+  on('previoustrack', previous);
+  on('nexttrack', next);
 }
+registerButtons();
+audio.addEventListener('playing', () => {
+  if (!loadedKey) return;
+  registerButtons();
+  updatePosition();
+});
+addEventListener('pageshow', registerButtons);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) registerButtons();
+  else if (get().current) void saveSession();
+});
 
 // ---------- Continue where you left off ----------
 
@@ -317,12 +336,13 @@ async function saveSession() {
   await (await db).put('kv', session, 'session');
 }
 
-document.addEventListener('visibilitychange', () => document.hidden && get().current && void saveSession());
-
 export async function restoreSession() {
   const session = (await (await db).get('kv', 'session')) as Session | undefined;
   if (!session) return;
-  const track = session.current && findTrack(session.current);
+  // Version 1 stored "local:<id>".
+  session.queue = session.queue.map((id) => id.replace('local:', ''));
+  session.current &&= session.current.replace('local:', '');
+  const track = session.current && findSong(session.current);
   set({ repeat: session.repeat, ...(track ? { current: session.current, queue: session.queue } : {}) });
   if (track) clock.set({ position: session.position, duration: track.duration });
 }
@@ -333,13 +353,11 @@ setRemovedHandler((keys) => {
   else if (ready && keys.includes(ready.key)) void prepareNext();
 });
 
-// The title and cover of a cloud song become known only after its first download.
-let announced = '';
+// A cover found later by rescanCovers() also belongs on the lock screen.
+let shownCover: Blob | undefined;
 library.subscribe(() => {
-  const track = loadedKey ? findTrack(loadedKey) : undefined;
-  if (!track) return;
-  const label = `${track.key} ${track.title} ${!!track.cover}`;
-  if (label === announced) return;
-  announced = label;
-  updateMediaSession();
+  const cover = loadedKey ? findSong(loadedKey)?.cover : undefined;
+  if (cover === shownCover) return;
+  shownCover = cover;
+  if (cover) updateMediaSession();
 });

@@ -1,11 +1,9 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { providerOfLink } from '../src/cloud';
-import { driveIdFromLink } from '../src/cloud/drive';
-import { headerJson } from '../src/cloud/dropbox';
-import { cacheGet, cachePut, db } from '../src/db';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../src/db';
 import { pickLanguage, songCount } from '../src/i18n';
 import * as lib from '../src/library';
+import { imageType } from '../src/tags';
 import type { Song } from '../src/types';
 
 const { library } = lib;
@@ -13,7 +11,7 @@ const { library } = lib;
 async function song(id: string, extra: Partial<Song> = {}): Promise<Song> {
   const s: Song = {
     id, fileId: `file-${id}`, folderId: null, title: id, artist: '', album: '', duration: 1, fileName: `${id}.mp3`,
-    size: 1, addedAt: library.get().songs.length, fav: false, origin: null, cloudKey: null, remote: null, ...extra,
+    size: 1, addedAt: library.get().songs.length, fav: false, ...extra,
   };
   await (await db).put('songs', s);
   await (await db).put('files', new Blob(['x']), s.fileId);
@@ -21,11 +19,11 @@ async function song(id: string, extra: Partial<Song> = {}): Promise<Song> {
   return s;
 }
 const byId = (id: string) => library.get().songs.find((s) => s.id === id);
-const queue = (id: string) => lib.queueFor(lib.trackOfSong(byId(id)!));
+const queue = (id: string) => lib.queueFor(byId(id)!);
 
 beforeEach(async () => {
-  for (const store of ['songs', 'folders', 'files', 'cloud', 'cache'] as const) await (await db).clear(store);
-  library.set({ songs: [], folders: [], cloud: [], sort: 'oldest' });
+  for (const store of ['songs', 'folders', 'files'] as const) await (await db).clear(store);
+  library.set({ songs: [], folders: [], sort: 'oldest' });
 });
 
 describe('queue', () => {
@@ -35,8 +33,8 @@ describe('queue', () => {
     await song('b', { folderId: f.id });
     await song('c');
     await song('d', { folderId: f.id });
-    expect(queue('a')).toEqual(['local:a', 'local:c']);
-    expect(queue('b')).toEqual(['local:b', 'local:d']);
+    expect(queue('a')).toEqual(['a', 'c']);
+    expect(queue('b')).toEqual(['b', 'd']);
   });
 });
 
@@ -61,47 +59,33 @@ describe('folders', () => {
   });
 });
 
-describe('downloads from cloud', () => {
-  it('a copy survives removing the download, and the cloud file is free again', async () => {
-    await song('d', { cloudKey: 'dropbox:1', origin: 'dropbox' });
-    await lib.copySong('d', null);
-    expect(lib.downloadedCopy('dropbox:1')!.id).toBe('d');
-    await lib.removeDownload('dropbox:1');
-    expect(lib.downloadedCopy('dropbox:1')).toBeUndefined();
-    expect(library.get().songs).toHaveLength(1);
-    expect(await (await db).getAllKeys('files')).toEqual(['file-d']); // the copy still needs it
-  });
-
-  it('"delete all downloads" leaves own songs, even ones uploaded for sharing', async () => {
-    await song('mine', { remote: { provider: 'drive', id: '9' } });
-    await song('d', { cloudKey: 'drive:2', origin: 'drive' });
-    await lib.deleteAllDownloads();
-    expect(library.get().songs.map((s) => s.id)).toEqual(['mine']);
-  });
+it('a copied song keeps its audio after the original is deleted', async () => {
+  await lib.copySong((await song('a')).id, null);
+  await lib.deleteSongs([byId('a')!]);
+  expect(library.get().songs).toHaveLength(1);
+  expect(await (await db).getAllKeys('files')).toEqual(['file-a']);
 });
 
-it('the cache drops the least recently used songs first', async () => {
-  const now = vi.spyOn(Date, 'now');
-  const blob = () => new Blob(['1234567890']);
-  now.mockReturnValue(1); await cachePut('a', blob(), 25);
-  now.mockReturnValue(2); await cachePut('b', blob(), 25);
-  now.mockReturnValue(3); await cacheGet('a');
-  now.mockReturnValue(4); await cachePut('c', blob(), 25);
-  now.mockRestore();
-  expect(await (await db).getAllKeys('cache')).toEqual(['a', 'c']);
+it('recognises an album among picked songs', async () => {
+  const a = await song('a', { album: 'X' });
+  const b = await song('b', { album: 'X' });
+  expect(lib.commonAlbum([a, b])).toBe('X');
+  expect(lib.commonAlbum([a])).toBeNull();
+  expect(lib.commonAlbum([a, await song('c', { album: 'Y' })])).toBeNull();
+  expect(lib.commonAlbum([await song('d'), await song('e')])).toBeNull();
 });
 
-it('recognises cloud links', () => {
-  expect(providerOfLink('https://www.dropbox.com/scl/fi/abc/demo.mp3?rlkey=1&dl=0')).toBe('dropbox');
-  expect(providerOfLink('https://drive.google.com/file/d/1AbC/view')).toBe('drive');
-  expect(providerOfLink('https://evil-dropbox.com/x')).toBeNull();
-  expect(providerOfLink('nonsense')).toBeNull();
-  expect(driveIdFromLink(new URL('https://drive.google.com/file/d/1Ab-C_/view?usp=sharing'))).toBe('1Ab-C_');
-  expect(driveIdFromLink(new URL('https://drive.google.com/open?id=xyz'))).toBe('xyz');
+it('finds the cover picture of an album folder', () => {
+  const pick = (...names: string[]) => lib.pickCoverFile(names.map((name) => ({ name })))?.name;
+  expect(pick('back.jpg', 'Folder.jpg')).toBe('Folder.jpg');
+  expect(pick('scan.png')).toBe('scan.png');
+  expect(pick('1.png', '2.png')).toBeUndefined();
 });
 
-it('escapes accents in HTTP headers', () => {
-  expect(headerJson({ path: '/Pieseň' })).toBe('{"path":"/Piese\\u0148"}');
+it('trusts the bytes of a picture, not its label', () => {
+  expect(imageType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))).toBe('image/jpeg');
+  expect(imageType(new TextEncoder().encode('RIFF1234WEBP'))).toBe('image/webp');
+  expect(imageType(new Uint8Array([1, 2, 3]))).toBeNull();
 });
 
 it('follows the phone language and falls back to English', () => {

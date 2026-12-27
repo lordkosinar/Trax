@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest';
 
 vi.stubGlobal('Audio', class extends EventTarget {});
 vi.stubGlobal('document', new EventTarget());
+vi.stubGlobal('addEventListener', () => {});
 vi.mock('../src/db', () => ({ db: Promise.resolve({}) }));
 const { neighbour } = await import('../src/player');
 
