@@ -1,0 +1,345 @@
+import { db } from './db';
+import { findTrack, getAudio, library, queueFor, setRemovedHandler } from './library';
+import { createStore } from './store';
+import type { Repeat, TrackKey } from './types';
+
+interface PlayerState {
+  current: TrackKey | null;
+  /** Fixed when play is tapped; moving songs around later does not change it. */
+  queue: TrackKey[];
+  playing: boolean;
+  loading: boolean;
+  repeat: Repeat;
+}
+
+export const player = createStore<PlayerState>({
+  current: null,
+  queue: [],
+  playing: false,
+  loading: false,
+  repeat: 'off',
+});
+/** Separate, because it changes several times a second. */
+export const clock = createStore({ position: 0, duration: 0 });
+
+const { get, set } = player;
+let onError: (error: unknown) => void = console.error;
+export const setErrorHandler = (fn: typeof onError) => (onError = fn);
+
+const audio = new Audio();
+audio.preload = 'auto';
+
+/** 0.05 s of silence. See unlock(). */
+const SILENCE =
+  'data:audio/wav;base64,UklGRlQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YTAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIA=';
+
+let loadedKey: TrackKey | null = null;
+let url: string | null = null;
+let ready: { key: TrackKey; url: string } | null = null;
+/** Increases with every new request, so that a slow, outdated one can be dropped. */
+let request = 0;
+let unlocked = false;
+
+/**
+ * iOS lets an audio element start only during a tap. Reading the song takes a moment,
+ * so the element is started with silence right in the tap and may then play anything.
+ */
+function unlock() {
+  if (unlocked) return;
+  unlocked = true;
+  if (loadedKey) return;
+  audio.src = SILENCE;
+  audio.play().catch(() => (unlocked = false));
+}
+
+/** Next (or previous) song that still exists. null = the queue is at its end. */
+export function neighbour(
+  queue: TrackKey[],
+  current: TrackKey,
+  step: 1 | -1,
+  wrap: boolean,
+  exists: (key: TrackKey) => boolean,
+): TrackKey | null {
+  const start = queue.indexOf(current);
+  for (let n = 1; n <= queue.length; n++) {
+    const raw = start + n * step;
+    if (!wrap && (raw < 0 || raw >= queue.length)) return null;
+    const key = queue[((raw % queue.length) + queue.length) % queue.length];
+    if (exists(key)) return key;
+  }
+  return null;
+}
+
+const step = (direction: 1 | -1, wrap: boolean, from = get().current) =>
+  from ? neighbour(get().queue, from, direction, wrap, (k) => !!findTrack(k)) : null;
+
+/** Points the element at a song. Stays synchronous: iOS allows nothing slower on a locked phone. */
+function start(key: TrackKey, source: string, from = 0) {
+  if (url && url !== source) URL.revokeObjectURL(url);
+  url = source;
+  loadedKey = key;
+  audio.src = source;
+  if (from) audio.addEventListener('loadedmetadata', () => (audio.currentTime = from), { once: true });
+  set({ current: key, loading: false });
+  clock.set({ position: from, duration: findTrack(key)?.duration ?? 0 });
+  updateMediaSession();
+  void saveSession();
+  audio.play().catch((error: DOMException) => {
+    if (error.name === 'AbortError') return;
+    set({ playing: false });
+    if (error.name === 'NotSupportedError') onError(new Error('unplayable'));
+  });
+  void prepareNext();
+}
+
+/** Loads the following song in advance, so it can follow without a gap or a network wait. */
+async function prepareNext() {
+  const key = step(1, get().repeat !== 'off');
+  if (ready?.key === key) return;
+  if (ready) URL.revokeObjectURL(ready.url);
+  ready = null;
+  if (!key || key === loadedKey) return;
+  const mine = request;
+  try {
+    const blob = await getAudio(key);
+    if (mine === request && !ready && key === step(1, get().repeat !== 'off')) ready = { key, url: URL.createObjectURL(blob) };
+  } catch {
+    // Reported when its turn comes, if it still fails.
+  }
+}
+
+async function load(key: TrackKey, from = 0) {
+  const mine = ++request;
+  if (ready?.key === key) {
+    const { url: source } = ready;
+    ready = null;
+    return start(key, source, from);
+  }
+  audio.pause();
+  const before = { current: get().current, clock: clock.get() };
+  set({ current: key, loading: true });
+  clock.set({ position: from, duration: findTrack(key)?.duration ?? 0 });
+  try {
+    const blob = await getAudio(key);
+    if (mine === request) start(key, URL.createObjectURL(blob), from);
+  } catch (error) {
+    if (mine !== request) return;
+    set({ loading: false, playing: false, current: before.current });
+    clock.set(before.clock);
+    throw error;
+  }
+}
+
+export function play(key: TrackKey) {
+  const track = findTrack(key);
+  if (!track) return;
+  unlock();
+  if (key === get().current && key === loadedKey) return toggle();
+  const { queue } = get();
+  set({ queue: queueFor(track) });
+  load(key).catch((error) => {
+    set({ queue });
+    onError(error);
+  });
+}
+
+export function toggle() {
+  const { current, loading } = get();
+  if (!current || loading) return;
+  if (loadedKey !== current) {
+    unlock();
+    load(current, clock.get().position).catch(onError);
+  } else if (audio.paused) {
+    audio.play().catch(() => {});
+  } else {
+    audio.pause();
+  }
+}
+
+export function next() {
+  unlock();
+  const key = step(1, true);
+  if (key === loadedKey) return restart();
+  if (key) load(key).catch(onError);
+}
+
+export function previous() {
+  unlock();
+  if (loadedKey && audio.currentTime > 3) return restart();
+  const key = step(-1, true);
+  if (key === loadedKey) return restart();
+  if (key) load(key).catch(onError);
+}
+
+function restart() {
+  if (!loadedKey) return;
+  audio.currentTime = 0;
+  audio.play().catch(() => {});
+}
+
+export function seek(position: number) {
+  clock.set({ position });
+  if (loadedKey === get().current && Number.isFinite(audio.duration)) {
+    audio.currentTime = Math.min(position, audio.duration);
+  }
+  updatePosition();
+}
+
+export function cycleRepeat() {
+  const order: Repeat[] = ['off', 'all', 'one'];
+  set({ repeat: order[(order.indexOf(get().repeat) + 1) % 3] });
+  if (loadedKey) void prepareNext();
+  void saveSession();
+}
+
+function stop() {
+  request++;
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  unlocked = false;
+  if (url) URL.revokeObjectURL(url);
+  if (ready) URL.revokeObjectURL(ready.url);
+  url = ready = loadedKey = null;
+  set({ current: null, queue: [], playing: false, loading: false });
+  if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
+  void saveSession();
+}
+
+/** The song played to its end. */
+async function advance() {
+  if (get().repeat === 'one') return restart();
+  let key = step(1, get().repeat === 'all');
+  if (key && key === loadedKey) return restart();
+  let failure: unknown;
+  // Songs that cannot be loaded (cloud only, no signal) are skipped, once around the queue at most.
+  for (let tries = get().queue.length; key && tries > 0; tries--) {
+    try {
+      await load(key);
+      break;
+    } catch (error) {
+      failure ??= error;
+      key = step(1, get().repeat === 'all', key);
+    }
+  }
+  if (failure) onError(failure);
+}
+
+audio.addEventListener('ended', () => {
+  if (loadedKey) void advance();
+});
+audio.addEventListener('play', () => loadedKey && set({ playing: true }));
+audio.addEventListener('pause', () => {
+  set({ playing: false });
+  void saveSession();
+});
+audio.addEventListener('durationchange', () => {
+  if (loadedKey && Number.isFinite(audio.duration)) clock.set({ duration: audio.duration });
+  updatePosition();
+});
+audio.addEventListener('error', () => {
+  if (loadedKey && audio.src) {
+    set({ playing: false });
+    onError(new Error('unplayable'));
+  }
+});
+
+const isIosApp = 'standalone' in navigator && navigator.standalone === true;
+let saved = 0;
+audio.addEventListener('timeupdate', () => {
+  if (!loadedKey || loadedKey !== get().current) return;
+  clock.set({ position: audio.currentTime });
+  if (Date.now() - saved > 5000) void saveSession();
+  // iOS may suspend a Home Screen app the moment its sound ends (WebKit bug 261858).
+  // On a locked phone the next song therefore starts just before the end.
+  const left = audio.duration - audio.currentTime;
+  if (isIosApp && document.hidden && !audio.paused && left < 0.35 && audio.currentTime > 1) {
+    if (get().repeat === 'one' || ready) void advance();
+  }
+});
+
+// ---------- Lock screen ----------
+
+let artwork: string | null = null;
+
+function updateMediaSession() {
+  if (!('mediaSession' in navigator)) return;
+  const track = get().current && findTrack(get().current!);
+  if (!track) return;
+  if (artwork) URL.revokeObjectURL(artwork);
+  artwork = track.cover ? URL.createObjectURL(track.cover) : null;
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: track.title,
+    artist: track.artist,
+    album: track.album,
+    artwork: [
+      artwork
+        ? { src: artwork, sizes: '512x512', type: 'image/jpeg' }
+        : { src: new URL('icon-512.png', document.baseURI).href, sizes: '512x512', type: 'image/png' },
+    ],
+  });
+}
+
+function updatePosition() {
+  if (!('mediaSession' in navigator) || !Number.isFinite(audio.duration) || !audio.duration) return;
+  navigator.mediaSession.setPositionState?.({
+    duration: audio.duration,
+    position: Math.min(audio.currentTime, audio.duration),
+    playbackRate: 1,
+  });
+}
+
+if ('mediaSession' in navigator) {
+  const on = (action: MediaSessionAction, handler: MediaSessionActionHandler) => {
+    try {
+      navigator.mediaSession.setActionHandler(action, handler);
+    } catch {
+      // Older systems do not know every action.
+    }
+  };
+  on('play', () => void audio.play().catch(() => {}));
+  on('pause', () => audio.pause());
+  on('nexttrack', next);
+  on('previoustrack', previous);
+  on('seekto', (d) => d.seekTime != null && seek(d.seekTime));
+}
+
+// ---------- Continue where you left off ----------
+
+interface Session extends Pick<PlayerState, 'current' | 'queue' | 'repeat'> {
+  position: number;
+}
+
+async function saveSession() {
+  saved = Date.now();
+  const { current, queue, repeat } = get();
+  const session: Session = { current, queue, repeat, position: clock.get().position };
+  await (await db).put('kv', session, 'session');
+}
+
+document.addEventListener('visibilitychange', () => document.hidden && get().current && void saveSession());
+
+export async function restoreSession() {
+  const session = (await (await db).get('kv', 'session')) as Session | undefined;
+  if (!session) return;
+  const track = session.current && findTrack(session.current);
+  set({ repeat: session.repeat, ...(track ? { current: session.current, queue: session.queue } : {}) });
+  if (track) clock.set({ position: session.position, duration: track.duration });
+}
+
+setRemovedHandler((keys) => {
+  const { current } = get();
+  if (current && keys.includes(current)) stop();
+  else if (ready && keys.includes(ready.key)) void prepareNext();
+});
+
+// The title and cover of a cloud song become known only after its first download.
+let announced = '';
+library.subscribe(() => {
+  const track = loadedKey ? findTrack(loadedKey) : undefined;
+  if (!track) return;
+  const label = `${track.key} ${track.title} ${!!track.cover}`;
+  if (label === announced) return;
+  announced = label;
+  updateMediaSession();
+});
