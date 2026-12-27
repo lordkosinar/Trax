@@ -12,12 +12,11 @@ Offline prehrávač vlastných nahrávok. Webová appka, ktorá sa na iPhone pri
 2. Adresu otvor na iPhone v Safari, ťukni na **Zdieľať** a potom **Pridať na plochu**.
 3. Trax otváraj cez ikonku a skladby pridávaj až tam. Safari a ikonka na ploche majú oddelené úložisko.
 
-### Zverejnenie cez Cloudflare (zadarmo, repozitár ostáva súkromný)
+### Zverejnenie cez GitHub Pages
 
-1. Otvor [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) → **Create application** → **GitHub** a povoľ prístup k repozitáru `Trax`.
-2. Vyber `Trax`. Názov projektu musí byť `trax`, ostatné nemeň. Potvrď **Save and Deploy**.
+Adresa appky: https://lordkosinar.github.io/Trax/
 
-Nastavenia sú v `wrangler.jsonc`. Každá ďalšia zmena na GitHube sa zverejní sama.
+Projekt musí byť verejný a v **Settings → Pages → Source** musí byť **GitHub Actions**. Každá zmena vo vetve `main` sa potom zverejní sama (`.github/workflows/pages.yml`).
 
 ## Pripojenie Dropboxu
 
