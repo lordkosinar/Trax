@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Trax</title>
+    <meta name="description" content="Offline player for your own recordings." />
+    <meta name="theme-color" content="#08080c" />
+    <script>
+      // The chosen look before the first paint; src/theme.ts takes over from here.
+      const theme = localStorage.getItem('theme') ?? 'dark';
+      const light = theme === 'light' || (theme === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
+      document.documentElement.dataset.theme = light ? 'light' : 'dark';
+    </script>
+    <meta name="robots" content="noindex" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Trax" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="./icon-192.png" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <script type="module" crossorigin src="./assets/index-CsszyKPr.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-L45u7Kbk.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
