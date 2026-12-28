@@ -91,6 +91,13 @@ it('a copied song keeps its audio after the original is deleted', async () => {
   expect(await (await db).getAllKeys('files')).toEqual(['file-a']);
 });
 
+it('counts the audio shared by copies only once', async () => {
+  const cover = new Blob(['12345']);
+  const a = await song('a', { size: 100, cover });
+  const b = await song('b', { size: 30 });
+  expect(lib.librarySize([a, { ...a, id: 'copy' }, b])).toBe(100 + 30 + 2 * 5);
+});
+
 it('recognises an album among picked songs', async () => {
   const a = await song('a', { album: 'X' });
   const b = await song('b', { album: 'X' });

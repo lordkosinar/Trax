@@ -4,6 +4,7 @@ import { library, loadLibrary, rescanCovers } from './library';
 import { player, restoreSession, setErrorHandler } from './player';
 import { App } from './ui/App';
 import { reportError } from './ui/feedback';
+import './theme';
 import './ui/styles.css';
 import { keepFullHeight } from './ui/viewport';
 import { picker } from './ui/picker';

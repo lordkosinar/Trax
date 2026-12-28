@@ -8,13 +8,13 @@ import { Icon } from './icons';
 import { Marquee } from './Marquee';
 import { Record } from './Record';
 
-export function Player({ onShare }: { onShare: (id: string) => void }) {
+export function Player({ onShare, onLocate }: { onShare: (id: string) => void; onLocate: (id: string) => void }) {
   const current = player.use((s) => s.current);
   const playing = player.use((s) => s.playing);
   const loading = player.use((s) => s.loading);
   const repeat = player.use((s) => s.repeat);
   const songs = library.use((s) => s.songs);
-  // Opens and closes only by the person's own tap or swipe, never because the song changed.
+  // Opens by a tap or a swipe up and closes only by its arrow, never because the song changed.
   const [open, setOpen] = useState(false);
   const swipe = useRef<{ y: number; moved: boolean } | null>(null);
 
@@ -28,7 +28,7 @@ export function Player({ onShare }: { onShare: (id: string) => void }) {
     const s = swipe.current;
     if (!s || s.moved || Math.abs(e.clientY - s.y) < 28) return;
     s.moved = true;
-    setOpen(e.clientY < s.y);
+    if (e.clientY < s.y) setOpen(true);
   };
 
   const playButton = (big: boolean) => (
@@ -57,9 +57,8 @@ export function Player({ onShare }: { onShare: (id: string) => void }) {
       <div className="player-top">
         <button
           className="player-title"
-          onClick={() => setOpen(!open)}
-          aria-expanded={open}
-          aria-label={`${song.title}. ${t(open ? 'collapse' : 'expand')}`}
+          onClick={() => (open ? onLocate(song.id) : setOpen(true))}
+          aria-label={`${song.title}. ${t(open ? 'showInLibrary' : 'expand')}`}
         >
           <Record spinning={playing} straight={open}><Cover song={song} /></Record>
           <span className="player-text">

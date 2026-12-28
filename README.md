@@ -47,6 +47,7 @@ npm run build    # výsledok v dist/
 | `src/player.ts` | prehrávanie, zamknutá obrazovka, obnovenie po spustení |
 | `src/tags.ts` | názov, interpret, album a cover zo súboru |
 | `src/db.ts` | úložisko v telefóne (IndexedDB) |
+| `src/theme.ts` | svetlý, tmavý a systémový vzhľad |
 | `src/i18n.ts` | všetky texty |
 | `src/ui/` | obrazovky |
 
@@ -54,5 +55,6 @@ npm run build    # výsledok v dist/
 
 - Zložka je playlist. Nezaradené skladby hrajú len medzi sebou.
 - Rad skladieb sa určí pri stlačení play. Presun skladby ho nezmení.
-- Prehrávač sa pri zmene skladby sám nerozbalí.
+- Prehrávač sa pri zmene skladby sám nerozbalí. Zbalí ho iba šípka; ťuknutie na cover alebo názov ukáže skladbu v knižnici.
+- Potiahnutie z ľavého okraja je krok späť.
 - Tlačidlá na zamknutej ploche sa registrujú pri každom spustení prehrávania. Inak ich iOS zabudne a ukáže len posun o 10 sekúnd.

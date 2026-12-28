@@ -1,10 +1,11 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { songCount, t } from '../i18n';
 import {
-  commonAlbum, folderCovers, importFiles, library, moveSongs, setSort, sortFolders, sortSongs,
+  commonAlbum, findSong, folderCovers, importFiles, library, moveSongs, setSort, sortFolders, sortSongs,
 } from '../library';
 import { play, player } from '../player';
 import type { Folder, Song } from '../types';
+import { BackSwipe } from './BackSwipe';
 import { Cover, FolderCover } from './Cover';
 import { notify, reportError, toast } from './feedback';
 import { Icon } from './icons';
@@ -33,21 +34,61 @@ export function App() {
   const [folderId, setFolderId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [page, setPage] = useState<'library' | 'settings'>('library');
-  const [menu, setMenu] = useState(false);
+  const [found, setFound] = useState<string | null>(null);
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const waiting = picker.use((s) => s.waiting);
   const openSheet = useCallback((s: SheetState) => setSheet(s), []);
+
+  const folder = folders.find((f) => f.id === folderId);
+  const inFolder = tab === 'local' && !!folder;
 
   const { drag, handlers } = useSongDrag((song, target) => {
     const name = folders.find((f) => f.id === target)?.name;
     if (name) moveSongs([song.id], target).then(() => notify(t('movedTo', { f: name }))).catch(reportError);
   });
 
+  // Where the main list was, so that a step back returns to the same place.
+  const rootScroll = useRef(0);
+  const afterRender = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    afterRender.current?.();
+    afterRender.current = null;
+  });
+  const leaveRoot = () => {
+    if (page === 'library' && !inFolder) rootScroll.current = scrollY;
+  };
+
   const go = (next: Tab, folder: string | null = null) => {
+    leaveRoot();
     setTab(next);
     setFolderId(folder);
     setQuery('');
-    scrollTo(0, 0);
+    afterRender.current = () => scrollTo(0, 0);
+  };
+
+  const openSettings = () => {
+    leaveRoot();
+    setPage('settings');
+    afterRender.current = () => scrollTo(0, 0);
+  };
+
+  const back = () => {
+    if (page === 'settings') setPage('library');
+    else setFolderId(null);
+    afterRender.current = () => scrollTo(0, rootScroll.current);
+  };
+
+  /** Shows a song in its album, or in the main list if it has none. */
+  const locate = (id: string) => {
+    go('local', findSong(id)?.folderId ?? null);
+    setPage('library');
+    setFound(null);
+    afterRender.current = () => {
+      setFound(id);
+      const row = document.querySelector(`[data-song="${id}"]`)?.getBoundingClientRect();
+      const bottom = document.querySelector('.player')?.getBoundingClientRect().top ?? innerHeight;
+      if (row) scrollTo(0, scrollY + row.top - (bottom - row.height) / 2);
+    };
   };
 
   const pick = (kind: PickKind) => {
@@ -75,8 +116,6 @@ export function App() {
     }
   };
 
-  const folder = folders.find((f) => f.id === folderId);
-  const inFolder = tab === 'local' && !!folder;
   const shownSongs = sortSongs(
     songs.filter((s) => {
       if (query && !matches(query, s.title, s.artist, s.album, s.fileName)) return false;
@@ -90,27 +129,26 @@ export function App() {
       ? sortFolders(folders.filter((f) => !query || matches(query, f.name)), sort)
       : [];
   const nothing = !shownSongs.length && !shownFolders.length;
-  const canGoBack = page === 'library' && inFolder;
+  const canGoBack = page === 'settings' || inFolder;
+  const addMusic = () => openSheet(waiting ? { type: 'waiting', kind: waiting } : { type: 'add' });
 
   return (
-    <EdgeSwipe enabled={!drag && !sheet} open={menu} onChange={setMenu}>
+    <BackSwipe onBack={canGoBack && !sheet && !drag ? back : null}>
       <Lights />
-      <div className={`app ${hasPlayer ? 'has-player' : ''}`} inert={menu || !!sheet}>
+      <div className={`app ${hasPlayer ? 'has-player' : ''}`} inert={!!sheet}>
         <header className="top">
-          <button
-            className="round"
-            onClick={() => (canGoBack ? go('local') : setMenu(true))}
-            aria-label={t(canGoBack ? 'back' : 'menu')}
-          >
-            <Icon name={canGoBack ? 'back' : 'menu'} />
-          </button>
+          {canGoBack ? (
+            <button className="round" onClick={back} aria-label={t('back')}><Icon name="back" /></button>
+          ) : (
+            <img className="logo" src="./icon-192.png" alt="Trax" width={40} height={40} />
+          )}
           <h1>{page === 'settings' ? t('settings') : inFolder ? folder.name : t('library')}</h1>
           {page === 'library' && (
             <>
-              <button className="sort" onClick={() => setSort(sort === 'newest' ? 'oldest' : 'newest').catch(reportError)}>
-                <Icon name="sort" size={16} /> {t(sort)}
-              </button>
-              <button className="round accent" onClick={() => openSheet(waiting ? { type: 'waiting', kind: waiting } : { type: 'add' })} aria-label={t('add')}>
+              {!inFolder && (
+                <button className="round" onClick={openSettings} aria-label={t('settings')}><Icon name="settings" size={21} /></button>
+              )}
+              <button className="round accent" onClick={addMusic} aria-label={t('add')}>
                 <Icon name="plus" />
               </button>
             </>
@@ -127,6 +165,9 @@ export function App() {
                   {t(x)}
                 </button>
               ))}
+              <button className="sort" onClick={() => setSort(sort === 'newest' ? 'oldest' : 'newest').catch(reportError)}>
+                <Icon name="sort" size={16} /> {t(sort)}
+              </button>
             </nav>
             <div className="search">
               <Icon name="search" size={18} />
@@ -171,6 +212,7 @@ export function App() {
                   key={song.id}
                   song={song}
                   lifted={drag?.song.id === song.id}
+                  found={found === song.id}
                   open={openSheet}
                   drag={tab === 'local' && !inFolder ? handlers(song) : undefined}
                 />
@@ -184,32 +226,14 @@ export function App() {
               <div className="empty">
                 <h2>{t('emptyTitle')}</h2>
                 <p>{t('emptyText')}</p>
-                <button className="primary" onClick={() => openSheet(waiting ? { type: 'waiting', kind: waiting } : { type: 'add' })}>{t('add')}</button>
+                <button className="primary" onClick={addMusic}>{t('add')}</button>
               </div>
             )}
           </main>
         )}
       </div>
 
-      <Player onShare={(id) => openSheet({ type: 'share', id })} />
-
-      <aside className="menu glass" inert={!menu} aria-label={t('menu')}>
-        <p className="brand"><img src="./icon-192.png" alt="" width={52} height={52} /> Trax</p>
-        {(['library', 'settings'] as const).map((x) => (
-          <button
-            key={x}
-            className="option"
-            aria-current={page === x ? 'page' : undefined}
-            onClick={() => {
-              setPage(x);
-              if (x === 'library') go('local');
-              setMenu(false);
-            }}
-          >
-            <Icon name={x === 'library' ? 'file' : 'settings'} /> <span>{t(x)}</span>
-          </button>
-        ))}
-      </aside>
+      <Player onShare={(id) => openSheet({ type: 'share', id })} onLocate={locate} />
 
       {sheet && (
         <CurrentSheet
@@ -226,7 +250,7 @@ export function App() {
         </div>
       )}
       <Toast importing={importing} waiting={!!waiting && !sheet} />
-    </EdgeSwipe>
+    </BackSwipe>
   );
 }
 
@@ -284,9 +308,10 @@ function FolderRow({ folder, songs, target, enter, open }: {
   );
 }
 
-function SongRow({ song, lifted, open, drag }: {
+function SongRow({ song, lifted, found, open, drag }: {
   song: Song;
   lifted: boolean;
+  found: boolean;
   open: (s: SheetState) => void;
   drag?: ReturnType<ReturnType<typeof useSongDrag>['handlers']>;
 }) {
@@ -294,7 +319,7 @@ function SongRow({ song, lifted, open, drag }: {
   const playing = player.use((s) => s.playing);
   const details = [song.artist, song.album].filter(Boolean).join(' · ');
   return (
-    <li className={`row ${isCurrent ? 'current' : ''} ${lifted ? 'lifted' : ''}`}>
+    <li className={`row ${isCurrent ? 'current' : ''} ${lifted ? 'lifted' : ''} ${found ? 'found' : ''}`} data-song={song.id}>
       <button className="row-main" onClick={() => play(song.id)} {...drag}>
         <span className="cover-box">
           <Cover song={song} />
@@ -312,34 +337,5 @@ function SongRow({ song, lifted, open, drag }: {
         <Icon name="more" />
       </button>
     </li>
-  );
-}
-
-/** Opens the side menu by a swipe from the left edge and closes it by a tap outside or a swipe back. */
-function EdgeSwipe({ enabled, open, onChange, children }: {
-  enabled: boolean;
-  open: boolean;
-  onChange: (open: boolean) => void;
-  children: ReactNode;
-}) {
-  const start = useRef<{ x: number; y: number } | null>(null);
-  return (
-    <div
-      className={`shell ${open ? 'menu-open' : ''}`}
-      onPointerDown={(e) => {
-        start.current = enabled && (open || e.clientX < 28) ? { x: e.clientX, y: e.clientY } : null;
-      }}
-      onPointerMove={(e) => {
-        const s = start.current;
-        if (!s) return;
-        const dx = e.clientX - s.x;
-        if (Math.abs(dx) < 36 || Math.abs(dx) < Math.abs(e.clientY - s.y)) return;
-        start.current = null;
-        onChange(dx > 0);
-      }}
-    >
-      {children}
-      {open && <button className="menu-scrim" onClick={() => onChange(false)} aria-label={t('close')} />}
-    </div>
   );
 }

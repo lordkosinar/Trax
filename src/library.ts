@@ -217,6 +217,12 @@ export async function copySong(id: string, folderId: string | null) {
   await (await db).put('songs', copy);
 }
 
+/** Bytes the library takes up in the phone. Copies of a song share one audio file. */
+export function librarySize(songs: Song[]): number {
+  const audio = new Map(songs.map((s) => [s.fileId, s.size]));
+  return [...audio.values()].reduce((a, b) => a + b, 0) + songs.reduce((sum, s) => sum + (s.cover?.size ?? 0), 0);
+}
+
 /** Empties the library. The original files outside Trax are not touched. */
 export async function deleteEverything() {
   await deleteSongs(get().songs);
