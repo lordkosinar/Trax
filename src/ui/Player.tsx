@@ -44,7 +44,7 @@ export function Player({ onShare, onLocate }: { onShare: (id: string) => void; o
 
   return (
     <section
-      className={`player glass ${open ? 'open' : ''}`}
+      className={`player ${open ? 'open' : ''}`}
       style={{ '--tint': tintOf(song).join(' ') } as React.CSSProperties}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -54,6 +54,7 @@ export function Player({ onShare, onLocate }: { onShare: (id: string) => void; o
         e.stopPropagation();
       }}
     >
+      <span className="player-light" />
       <div className="player-top">
         <button
           className="player-title"
