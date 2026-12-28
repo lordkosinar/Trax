@@ -53,8 +53,9 @@
   --light-3: 255 190 60 / 0.36;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-/* iOS picks a white or black clock from this colour. It stays dark in both looks, so that the
-   clock is always white; the body carries the real background. */
+/* iOS picks a white or black clock from what the page shows under it, so nothing may be drawn there
+   in the light look: a half-dark strip gave a black clock on dark. Tested in this combination, with
+   the body carrying the visible background (iOS 27.3 simulator). */
 html { background: #08080c; overscroll-behavior: none; }
 body { margin: 0; min-height: 100dvh; isolation: isolate; background: var(--bg); color: var(--text); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-text-size-adjust: 100%; }
 h1, h2, h3, p, ul { margin: 0; padding: 0; }
@@ -93,8 +94,6 @@ small { display: block; color: var(--dim); font-size: 13px; }
   33% { transform: translate(-28vw, -8vh) scale(1.15); }
   66% { transform: translate(-8vw, -26vh) scale(0.96); }
 }
-/* The time and battery are always white, see html above. */
-[data-theme='light'] .shell::after { content: ''; position: fixed; z-index: 15; inset: 0 0 auto; height: calc(var(--safe-top) * 1.15); background: linear-gradient(rgb(24 24 40 / 0.62) 55%, transparent); pointer-events: none; }
 /* The library and the page above it; see Pages.tsx */
 .under { position: fixed; inset: 0; overflow: hidden; transform: translateX(-100%); }
 .over { position: relative; z-index: 1; }
