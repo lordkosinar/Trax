@@ -53,8 +53,10 @@
   --light-3: 255 190 60 / 0.36;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html { background: var(--bg); overscroll-behavior: none; }
-body { margin: 0; color: var(--text); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-text-size-adjust: 100%; }
+/* iOS picks a white or black clock from this colour. It stays dark in both looks, so that the
+   clock is always white; the body carries the real background. */
+html { background: #08080c; overscroll-behavior: none; }
+body { margin: 0; min-height: 100dvh; isolation: isolate; background: var(--bg); color: var(--text); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-text-size-adjust: 100%; }
 h1, h2, h3, p, ul { margin: 0; padding: 0; }
 button, input { font: inherit; color: inherit; }
 button { border: 0; background: none; padding: 0; cursor: pointer; touch-action: manipulation; }
@@ -91,7 +93,7 @@ small { display: block; color: var(--dim); font-size: 13px; }
   33% { transform: translate(-28vw, -8vh) scale(1.15); }
   66% { transform: translate(-8vw, -26vh) scale(0.96); }
 }
-/* iOS always writes the time and battery in white over an installed app. */
+/* The time and battery are always white, see html above. */
 [data-theme='light'] .shell::after { content: ''; position: fixed; z-index: 15; inset: 0 0 auto; height: calc(var(--safe-top) * 1.15); background: linear-gradient(rgb(24 24 40 / 0.62) 55%, transparent); pointer-events: none; }
 /* The library and the page above it; see Pages.tsx */
 .under { position: fixed; inset: 0; overflow: hidden; transform: translateX(-100%); }
@@ -186,7 +188,7 @@ small { display: block; color: var(--dim); font-size: 13px; }
   width: min(calc(100% - 20px), 540px); height: 68px; translate: -50% 0; overflow: hidden;
   border-radius: 34px; touch-action: none;
   box-shadow: 0 16px 44px rgb(var(--shadow)), 0 2px 8px rgb(var(--shadow));
-  transition: height var(--spring), border-radius var(--spring), translate var(--spring), scale 0.35s cubic-bezier(0.3, 1.6, 0.5, 1);
+  transition: height var(--spring), border-radius var(--spring), translate var(--spring);
 }
 /*
  * An imitation of the iOS glass. The real one is closed to web pages, and Safari cannot bend the picture behind an
@@ -214,7 +216,6 @@ small { display: block; color: var(--dim); font-size: 13px; }
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
-.player:active { scale: 1.015; }
 @starting-style { .player { translate: -50% 140%; } }
 .player.open { height: 246px; }
 .player-top { position: relative; height: 66px; transition: height var(--spring); }
