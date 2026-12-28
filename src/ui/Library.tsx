@@ -122,6 +122,7 @@ function SongList({ tab, folder, query, onQuery, found, open, onAdd, drag, handl
           placeholder={t('search')}
           aria-label={t('search')}
           enterKeyHint="search"
+          onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
           autoCorrect="off"
         />
         {query && (

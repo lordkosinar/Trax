@@ -8,7 +8,7 @@ export function Marquee({ text, active }: { text: string; active: boolean }) {
     if (!active) return setHidden(0);
     const element = box.current!;
     const measure = () => {
-      const missing = element.firstElementChild!.getBoundingClientRect().width - element.clientWidth;
+      const missing = (element.firstElementChild as HTMLElement).offsetWidth - element.clientWidth;
       setHidden(missing > 1 ? Math.ceil(missing) : 0);
     };
     const observer = new ResizeObserver(measure);

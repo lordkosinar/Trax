@@ -64,9 +64,11 @@ svg { flex: none; display: block; }
 small { display: block; color: var(--dim); font-size: 13px; }
 
 /* Soft lights behind the glass */
-.shell { min-height: 100dvh; overflow-x: clip; touch-action: pan-y; }
+/* The pages fill the screen too, so that a swipe back can start in their empty part. */
+.shell, .pages, .over { min-height: 100dvh; }
+.shell { overflow-x: clip; touch-action: pan-y; }
 /* In the installed app iOS uses the whole screen only if the page asks for all of it. */
-@media (display-mode: standalone) { html, body, .shell { min-height: 100vh; } }
+@media (display-mode: standalone) { html, body, .shell, .pages, .over { min-height: 100vh; } }
 .remeasuring * { transition: none !important; }
 /* They drift while music plays. Only their position changes, which is cheap to draw. */
 .lights { position: fixed; inset: 0; z-index: -1; overflow: hidden; background: var(--bg); }
@@ -137,7 +139,7 @@ small { display: block; color: var(--dim); font-size: 13px; }
 /* The long name of the playing song slides to its end and back */
 .marquee > span { white-space: nowrap; }
 .marquee.moving { text-overflow: clip !important; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent); }
-.marquee.moving > span { display: inline-block; padding-right: 14px; animation: slide var(--time) linear infinite alternate; }
+.marquee.moving > span { display: inline-block; animation: slide var(--time) linear infinite alternate; }
 @keyframes slide { 0%, 18% { transform: none; } 82%, 100% { transform: translateX(calc(var(--hidden) - 14px)); } }
 .row.current { background: rgb(242 193 78 / calc(0.12 * var(--glow))); }
 .row.current strong { color: var(--gold); }
