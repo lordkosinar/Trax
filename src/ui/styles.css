@@ -73,27 +73,13 @@ small { display: block; color: var(--dim); font-size: 13px; }
 /* In the installed app iOS uses the whole screen only if the page asks for all of it. */
 @media (display-mode: standalone) { html, body, .shell, .pages, .over { min-height: 100vh; } }
 .remeasuring * { transition: none !important; }
-/* They drift while music plays. Only their position changes, which is cheap to draw. */
 .lights { position: fixed; inset: 0; z-index: -1; overflow: hidden; background: var(--bg); }
 /* Ends in the plain background colour, the only thing iOS can paint below the page. */
 .lights::after { content: ''; position: absolute; inset: auto 0 0; height: 120px; background: linear-gradient(to top, var(--bg), transparent); }
-.lights i { position: absolute; width: 120%; height: 80%; translate: -50% -50%; background: radial-gradient(closest-side, rgb(var(--light)), transparent); will-change: transform; }
-.lights i:nth-child(1) { left: 0; top: 0; width: 110%; height: 64%; --light: var(--light-1); animation: drift-1 26s ease-in-out infinite; }
-.lights i:nth-child(2) { left: 0; top: 100%; --light: var(--light-2); animation: drift-2 31s ease-in-out infinite; }
-.lights i:nth-child(3) { left: 100%; top: 85%; --light: var(--light-3); animation: drift-3 37s ease-in-out infinite; }
-.lights:not(.moving) i:nth-child(n) { animation-play-state: paused; }
-@keyframes drift-1 {
-  33% { transform: translate(26vw, 8vh) scale(1.12); }
-  66% { transform: translate(10vw, 20vh) scale(0.95); }
-}
-@keyframes drift-2 {
-  33% { transform: translate(12vw, -24vh) scale(1.08); }
-  66% { transform: translate(32vw, -10vh) scale(1.18); }
-}
-@keyframes drift-3 {
-  33% { transform: translate(-28vw, -8vh) scale(1.15); }
-  66% { transform: translate(-8vw, -26vh) scale(0.96); }
-}
+.lights i { position: absolute; width: 120%; height: 80%; translate: -50% -50%; background: radial-gradient(closest-side, rgb(var(--light)), transparent); }
+.lights i:nth-child(1) { left: 0; top: 0; width: 110%; height: 64%; --light: var(--light-1); }
+.lights i:nth-child(2) { left: 0; top: 100%; --light: var(--light-2); }
+.lights i:nth-child(3) { left: 100%; top: 85%; --light: var(--light-3); }
 /* The library and the page above it; see Pages.tsx */
 .under { position: fixed; inset: 0; overflow: hidden; transform: translateX(-100%); }
 .over { position: relative; z-index: 1; }

@@ -110,7 +110,7 @@ export function App() {
 
   return (
     <div className="shell">
-      <Lights />
+      <div className="lights" aria-hidden="true"><i /><i /><i /></div>
       <Pages
         ref={pages}
         inert={!!sheet}
@@ -173,10 +173,4 @@ function Toast({ importing, waiting }: { importing: { done: number; total: numbe
   const text = toast.use((s) => s.text);
   const shown = importing ? t('importing', { a: importing.done, b: importing.total }) : text || (waiting ? t('waiting') : '');
   return <div className={`toast glass ${shown ? 'shown' : ''}`} role="status">{shown}</div>;
-}
-
-/** The coloured background; stands still while paused. */
-function Lights() {
-  const playing = player.use((s) => s.playing);
-  return <div className={`lights ${playing ? 'moving' : ''}`} aria-hidden="true"><i /><i /><i /></div>;
 }
