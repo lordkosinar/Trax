@@ -22,6 +22,8 @@ Projekt musí byť verejný a v **Settings → Pages → Source** musí byť **G
 
 Všetko ide cez appku Súbory: buď celá zložka (album), alebo jednotlivé skladby. Výber celej zložky potrebuje iOS 18.4 alebo novší. Zložky niektorých cloudových appiek môže iOS ukázať šedé; vtedy pomôže skopírovať zložku do Môj iPhone.
 
+Album z celej zložky má vlastné poradie podľa čísel skladieb, prípadne podľa názvov súborov. Podzložky ako `CD1` a `CD2` sa spoja do jedného albumu. Skladby, ktoré na danom mieste už sú, sa druhýkrát nepridajú.
+
 Cover sa berie zo skladby. Ak v nej nie je, použije sa obrázok zo zložky albumu (napríklad `cover.jpg`), inak šedá ikonka.
 
 ## Čo webová appka na iPhone nevie

@@ -88,8 +88,13 @@ export function App() {
   const addFiles = async (picked: File[], target: string | null) => {
     setSheet((open) => (open?.type === 'waiting' ? null : open));
     try {
-      const added = await importFiles(picked, target);
-      notify(added.length ? t('imported', { n: songCount(added.length) }) : t('errNoAudio'));
+      const { added, known, failed } = await importFiles(picked, target);
+      const report = [
+        added.length && t('imported', { n: songCount(added.length) }),
+        known && t('importKnown', { n: songCount(known) }),
+        failed && t('importFailed', { n: songCount(failed) }),
+      ].filter(Boolean);
+      notify(report.join('. ') || t('errNoAudio'));
       const loose = added.length > 0 && added.every((s) => s.folderId === null);
       const name = loose ? commonAlbum(added) : null;
       if (name) setSheet({ type: 'album', name, songs: added });

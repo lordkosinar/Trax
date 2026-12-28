@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client';
-import { language } from './i18n';
-import { library, loadLibrary, rescanCovers } from './library';
+import { language, t } from './i18n';
+import { library, loadLibrary, rescan } from './library';
 import { player, restoreSession, setErrorHandler } from './player';
 import { App } from './ui/App';
 import { reportError } from './ui/feedback';
@@ -13,13 +13,31 @@ document.documentElement.lang = language;
 setErrorHandler(reportError);
 
 async function boot() {
-  await loadLibrary();
-  await restoreSession();
-  createRoot(document.getElementById('root')!).render(<App />);
+  const root = createRoot(document.getElementById('root')!);
+  try {
+    await loadLibrary();
+    await restoreSession();
+  } catch (error) {
+    console.error(error);
+    return root.render(<StorageFailed />);
+  }
+  root.render(<App />);
   keepFullHeight();
-  await rescanCovers();
+  await rescan();
 }
 boot().catch(reportError);
+
+function StorageFailed() {
+  return (
+    <main className="app">
+      <div className="empty" role="alert">
+        <h2>{t('storageFailed')}</h2>
+        <p>{t('storageFailedText')}</p>
+        <button className="primary" onClick={() => location.reload()}>{t('tryAgain')}</button>
+      </div>
+    </main>
+  );
+}
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) keepUpToDate().catch(console.error);
 

@@ -36,6 +36,8 @@ const SILENCE =
 let loadedKey: string | null = null;
 let url: string | null = null;
 let ready: { key: string; url: string } | null = null;
+/** Songs in a row that could not be played, while the queue goes on by itself. null = it does not go on. */
+let failures: number | null = null;
 /** Increases with every new request, so that a slow, outdated one can be dropped. */
 let request = 0;
 let unlocked = false;
@@ -79,15 +81,14 @@ function start(key: string, source: string, from = 0) {
   url = source;
   loadedKey = key;
   audio.src = source;
-  if (from) audio.addEventListener('loadedmetadata', () => (audio.currentTime = from), { once: true });
+  if (from) audio.addEventListener('loadedmetadata', () => loadedKey === key && (audio.currentTime = from), { once: true });
   set({ current: key, loading: false });
   clock.set({ position: from, duration: findSong(key)?.duration ?? 0 });
   updateMediaSession();
   void saveSession();
   audio.play().catch((error: DOMException) => {
-    if (error.name === 'AbortError') return;
-    set({ playing: false });
-    if (error.name === 'NotSupportedError') onError(new Error('unplayable'));
+    // A file that cannot be played is handled by the "error" event.
+    if (error.name !== 'AbortError' && error.name !== 'NotSupportedError') set({ playing: false });
   });
   void prepareNext();
 }
@@ -137,6 +138,7 @@ export function play(key: string) {
   if (key === get().current && key === loadedKey) return toggle();
   const { queue } = get();
   set({ queue: queueFor(song) });
+  failures = null;
   load(key).catch((error) => {
     set({ queue });
     onError(error);
@@ -148,7 +150,9 @@ export function toggle() {
   if (!current || loading) return;
   if (loadedKey !== current) {
     unlock();
-    load(current, clock.get().position).catch(onError);
+    const { position, duration } = clock.get();
+    // A song that had played to its end starts again.
+    load(current, duration && position > duration - 1 ? 0 : position).catch(onError);
   } else if (audio.paused) {
     audio.play().catch(() => {});
   } else {
@@ -160,6 +164,7 @@ export function next() {
   unlock();
   const key = step(1, true);
   if (key === loadedKey) return restart();
+  failures = null;
   if (key) load(key).catch(onError);
 }
 
@@ -168,6 +173,7 @@ export function previous() {
   if (loadedKey && audio.currentTime > 3) return restart();
   const key = step(-1, true);
   if (key === loadedKey) return restart();
+  failures = null;
   if (key) load(key).catch(onError);
 }
 
@@ -209,20 +215,23 @@ function stop() {
 /** The song played to its end. */
 async function advance() {
   if (get().repeat === 'one') return restart();
-  let key = step(1, get().repeat === 'all');
+  const key = step(1, get().repeat === 'all');
   if (key && key === loadedKey) return restart();
-  let failure: unknown;
-  // Songs that cannot be read are skipped, once around the queue at most.
-  for (let tries = get().queue.length; key && tries > 0; tries--) {
+  failures = 0;
+  await follow();
+}
+
+/** Plays the next song that works. Those that do not are skipped, once around the queue at most. */
+async function follow() {
+  for (let key = step(1, get().repeat === 'all'); key; key = step(1, get().repeat === 'all', key)) {
     try {
-      await load(key);
-      break;
+      return await load(key);
     } catch (error) {
-      failure ??= error;
-      key = step(1, get().repeat === 'all', key);
+      onError(error);
+      failures = (failures ?? 0) + 1;
+      if (failures >= get().queue.length) return;
     }
   }
-  if (failure) onError(failure);
 }
 
 audio.addEventListener('ended', () => {
@@ -238,10 +247,10 @@ audio.addEventListener('durationchange', () => {
   updatePosition();
 });
 audio.addEventListener('error', () => {
-  if (loadedKey && audio.src) {
-    set({ playing: false });
-    onError(new Error('unplayable'));
-  }
+  if (!loadedKey || !audio.src) return;
+  set({ playing: false });
+  onError(new Error('unplayable'));
+  if (failures !== null && ++failures < get().queue.length) void follow();
 });
 
 const isIosApp = 'standalone' in navigator && navigator.standalone === true;
@@ -314,6 +323,7 @@ function registerButtons() {
 registerButtons();
 audio.addEventListener('playing', () => {
   if (!loadedKey) return;
+  failures = 0;
   registerButtons();
   updatePosition();
 });
@@ -333,11 +343,12 @@ async function saveSession() {
   saved = Date.now();
   const { current, queue, repeat } = get();
   const session: Session = { current, queue, repeat, position: clock.get().position };
-  await (await db).put('kv', session, 'session');
+  // Not worth a message; it is saved again in a few seconds.
+  await db((d) => d.put('kv', session, 'session')).catch(console.warn);
 }
 
 export async function restoreSession() {
-  const session = (await (await db).get('kv', 'session')) as Session | undefined;
+  const session = (await db((d) => d.get('kv', 'session'))) as Session | undefined;
   if (!session) return;
   // Version 1 stored "local:<id>".
   session.queue = session.queue.map((id) => id.replace('local:', ''));
@@ -353,7 +364,7 @@ setRemovedHandler((keys) => {
   else if (ready && keys.includes(ready.key)) void prepareNext();
 });
 
-// A cover found later by rescanCovers() also belongs on the lock screen.
+// A cover found later by rescan() also belongs on the lock screen.
 let shownCover: Blob | undefined;
 library.subscribe(() => {
   const cover = loadedKey ? findSong(loadedKey)?.cover : undefined;

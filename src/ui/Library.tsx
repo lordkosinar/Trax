@@ -1,5 +1,5 @@
 import { songCount, t } from '../i18n';
-import { folderCovers, library, setSort, sortFolders, sortSongs } from '../library';
+import { folderCovers, library, setSort, sortFolders, sortFolderSongs, sortSongs } from '../library';
 import { play, player } from '../player';
 import type { Folder, Song } from '../types';
 import { Cover, FolderCover } from './Cover';
@@ -57,7 +57,9 @@ export function HomePage({ tab, onTab, onSettings, ...list }: ListProps & HomePr
 
 /** The songs of one album. */
 export function AlbumPage({ onBack, ...list }: ListProps & { folder: Folder; onBack: () => void }) {
-  const count = library.use((s) => s.songs).filter((x) => x.folderId === list.folder.id).length;
+  const songs = library.use((s) => s.songs).filter((x) => x.folderId === list.folder.id);
+  // An album added as a whole has one order of its own.
+  const sortable = songs.some((s) => s.position === undefined);
   return (
     <>
       <header className="top">
@@ -66,7 +68,7 @@ export function AlbumPage({ onBack, ...list }: ListProps & { folder: Folder; onB
         <AddButton onAdd={list.onAdd} />
       </header>
       <main>
-        <div className="tabs album-info"><b className="badge">{t('album')}</b>{songCount(count)}<SortButton /></div>
+        <div className="tabs album-info"><b className="badge">{t('album')}</b>{songCount(songs.length)}{sortable && <SortButton />}</div>
         <SongList {...list} tab="local" />
       </main>
     </>
@@ -99,7 +101,7 @@ function SongList({ tab, folder, query, onQuery, found, open, onAdd, drag, handl
 }) {
   const { songs, folders, sort, ready } = library.use((s) => s);
   const isHome = tab === 'local' && !folder;
-  const shownSongs = sortSongs(
+  const shownSongs = (folder ? sortFolderSongs : sortSongs)(
     songs.filter((s) => {
       if (query && !matches(query, s.title, s.artist, s.album, s.fileName)) return false;
       if (tab === 'favorites') return s.fav;
@@ -136,7 +138,7 @@ function SongList({ tab, folder, query, onQuery, found, open, onAdd, drag, handl
           <FolderRow
             key={f.id}
             folder={f}
-            songs={sortSongs(songs.filter((s) => s.folderId === f.id), sort)}
+            songs={sortFolderSongs(songs.filter((s) => s.folderId === f.id), sort)}
             target={drag?.folderId === f.id}
             enter={() => onFolder?.(f.id)}
             open={open}

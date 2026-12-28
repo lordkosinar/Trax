@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { formatTime, t } from '../i18n';
 import { library, toggleFavorite } from '../library';
 import { clock, cycleRepeat, next, player, previous, seek, toggle } from '../player';
@@ -19,6 +19,10 @@ export function Player({ onShare, onLocate }: { onShare: (id: string) => void; o
   const swipe = useRef<{ y: number; moved: boolean } | null>(null);
 
   const song = songs.find((s) => s.id === current);
+  const gone = !song;
+  useEffect(() => {
+    if (gone) setOpen(false);
+  }, [gone]);
   if (!song) return null;
 
   const onPointerDown = (e: PointerEvent) => {

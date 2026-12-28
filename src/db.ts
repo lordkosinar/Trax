@@ -1,4 +1,4 @@
-import { openDB, type DBSchema } from 'idb';
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Folder, Song } from './types';
 
 interface TraxDB extends DBSchema {
@@ -8,7 +8,10 @@ interface TraxDB extends DBSchema {
   kv: { key: string; value: unknown };
 }
 
-export const db = openDB<TraxDB>('trax', 2, {
+let connection: Promise<IDBPDatabase<TraxDB>> | null = null;
+
+const connect = () => openDB<TraxDB>('trax', 2, {
+  terminated: () => (connection = null),
   upgrade(d, oldVersion) {
     if (oldVersion < 1) {
       d.createObjectStore('songs', { keyPath: 'id' });
@@ -27,3 +30,19 @@ export const db = openDB<TraxDB>('trax', 2, {
     }
   },
 });
+
+/** Errors of a connection that iOS has cut, usually while the app was in the background. */
+const LOST = ['InvalidStateError', 'UnknownError', 'AbortError'];
+
+/** Does something with the storage. If the connection is lost, connects again and tries once more. */
+export async function db<T>(work: (d: IDBPDatabase<TraxDB>) => Promise<T>): Promise<T> {
+  const attempt = async () => work(await (connection ??= connect()));
+  try {
+    return await attempt();
+  } catch (error) {
+    if (!(error instanceof DOMException && LOST.includes(error.name))) throw error;
+    connection = null;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return attempt();
+  }
+}

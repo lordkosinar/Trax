@@ -36,6 +36,8 @@ export async function readTags(blob: Blob, fileName: string): Promise<Tags> {
     tags.artist = common.artist?.trim() ?? '';
     tags.album = common.album?.trim() ?? '';
     tags.duration = format.duration ?? 0;
+    tags.track = common.trackNumber;
+    tags.disc = common.discNumber;
     const picture = common.picture?.[0];
     if (picture) {
       Object.assign(tags, await prepareCover(new Blob([new Uint8Array(picture.data)])));

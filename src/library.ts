@@ -23,18 +23,18 @@ const { get, set } = library;
 const newId = () => crypto.randomUUID();
 
 export async function loadLibrary() {
-  const d = await db;
-  const [songs, folders, sort] = await Promise.all([
-    d.getAll('songs'),
-    d.getAll('folders'),
-    d.get('kv', 'sort') as Promise<Sort | undefined>,
-  ]);
+  const [songs, folders, sort] = await db((d) =>
+    Promise.all([d.getAll('songs'), d.getAll('folders'), d.get('kv', 'sort') as Promise<Sort | undefined>]),
+  );
   set({ ready: true, songs, folders, sort: sort ?? 'newest' });
+  // Songs whose folder is gone would not be seen anywhere.
+  const lost = songs.filter((s) => s.folderId && !folders.some((f) => f.id === s.folderId));
+  if (lost.length) await moveSongs(lost.map((s) => s.id), null);
 }
 
 export async function setSort(sort: Sort) {
   set({ sort });
-  await (await db).put('kv', sort, 'sort');
+  await db((d) => d.put('kv', sort, 'sort'));
 }
 
 export const findSong = (id: string) => get().songs.find((s) => s.id === id);
@@ -42,6 +42,12 @@ export const findSong = (id: string) => get().songs.find((s) => s.id === id);
 export function sortSongs(songs: Song[], sort: Sort): Song[] {
   const direction = sort === 'newest' ? -1 : 1;
   return [...songs].sort((a, b) => direction * (a.addedAt - b.addedAt) || a.title.localeCompare(b.title));
+}
+
+/** An album added as a whole keeps its own order. Songs put in by hand follow it, sorted by the switch. */
+export function sortFolderSongs(songs: Song[], sort: Sort): Song[] {
+  const album = songs.filter((s) => s.position !== undefined).sort((a, b) => a.position! - b.position!);
+  return [...album, ...sortSongs(songs.filter((s) => s.position === undefined), sort)];
 }
 
 export function sortFolders(folders: Folder[], sort: Sort): Folder[] {
@@ -63,20 +69,25 @@ export function folderCovers(songs: Song[]): Blob[] {
  * play only among themselves. Where the song was tapped does not matter.
  */
 export const queueFor = (song: Song, s = get()): string[] =>
-  sortSongs(s.songs.filter((x) => x.folderId === song.folderId), s.sort).map((x) => x.id);
+  (song.folderId ? sortFolderSongs : sortSongs)(s.songs.filter((x) => x.folderId === song.folderId), s.sort).map((x) => x.id);
 
 export async function getAudio(id: string): Promise<Blob> {
   const song = findSong(id);
-  const blob = song && (await (await db).get('files', song.fileId));
+  const blob = song && (await db((d) => d.get('files', song.fileId)));
   if (!blob) throw new Error(`Missing audio of ${id}`);
   return blob;
 }
 
+const saveSongs = (songs: Song[]) =>
+  db(async (d) => {
+    const tx = d.transaction('songs', 'readwrite');
+    await Promise.all([...songs.map((s) => tx.store.put(s)), tx.done]);
+  });
+
 async function patchSongs(ids: Set<string>, patch: Partial<Song>) {
   const songs = get().songs.map((s) => (ids.has(s.id) ? { ...s, ...patch } : s));
   set({ songs });
-  const tx = (await db).transaction('songs', 'readwrite');
-  await Promise.all([...songs.filter((s) => ids.has(s.id)).map((s) => tx.store.put(s)), tx.done]);
+  await saveSongs(songs.filter((s) => ids.has(s.id)));
 }
 
 // ---------- Adding ----------
@@ -88,66 +99,136 @@ export function pickCoverFile<T extends { name: string }>(images: T[]): T | unde
   return images.find((f) => COVER_NAME.test(f.name)) ?? (images.length === 1 ? images[0] : undefined);
 }
 
-const parentOf = (file: File) => file.webkitRelativePath.split('/').at(-2) ?? '';
-const directoryOf = (file: File) => file.webkitRelativePath.split('/').slice(0, -1).join('/');
+const DISC = /^(?:cd|dis[ck]|disk)[\s._-]*(\d+)$/i;
+
+/** Where a file picked with its folder belongs. "Album/CD2/song.mp3" is the second disc of "Album". */
+export function albumOf(path: string): { name: string; disc?: number; directory: string } | null {
+  const directories = path.split('/').slice(0, -1);
+  if (!directories.length) return null;
+  const directory = directories.join('/');
+  const last = directories.at(-1)!;
+  const disc = DISC.exec(last.trim());
+  if (!disc) return { name: last, directory };
+  // Without a folder above, the name has to come from the tags.
+  return { name: directories.at(-2) ?? '', disc: Number(disc[1]), directory };
+}
+
+type Placed = Pick<Song, 'disc' | 'track' | 'fileName'>;
+
+/** Order of an album: by track numbers if all songs have one of their own, otherwise by file names. */
+export function albumOrder<T extends Placed>(songs: T[]): T[] {
+  const disc = (s: T) => s.disc ?? 1;
+  const numbered = songs.every((s) => s.track) && new Set(songs.map((s) => `${disc(s)}/${s.track}`)).size === songs.length;
+  return [...songs].sort(
+    (a, b) =>
+      disc(a) - disc(b) ||
+      (numbered ? a.track! - b.track! : 0) ||
+      a.fileName.localeCompare(b.fileName, undefined, { numeric: true }),
+  );
+}
+
+/** Gives songs of an album their places, after those that already have one. */
+async function placeInAlbum(folderId: string, ids: string[]) {
+  const wanted = new Set(ids);
+  const inFolder = get().songs.filter((s) => s.folderId === folderId);
+  const first = inFolder.reduce((n, s) => (wanted.has(s.id) ? n : Math.max(n, (s.position ?? -1) + 1)), 0);
+  const places = new Map(albumOrder(inFolder.filter((s) => wanted.has(s.id))).map((s, i) => [s.id, first + i]));
+  const songs = get().songs.map((s) => (places.has(s.id) ? { ...s, position: places.get(s.id) } : s));
+  set({ songs });
+  await saveSongs(songs.filter((s) => places.has(s.id)));
+}
+
+export interface ImportResult {
+  added: Song[];
+  /** Files that were already in the same place in the library. */
+  known: number;
+  failed: number;
+}
 
 let lastImport: Promise<unknown> = Promise.resolve();
 
-/** Files picked as a whole folder land in a folder of the same name. Returns the new songs. Imports run one by one. */
-export function importFiles(files: File[], folderId: string | null): Promise<Song[]> {
+/** Files picked as a whole folder land in a folder of the same name. Imports run one by one. */
+export function importFiles(files: File[], folderId: string | null): Promise<ImportResult> {
   const result = lastImport.then(() => runImport(files, folderId));
   lastImport = result.catch(() => {});
   return result;
 }
 
-async function runImport(files: File[], folderId: string | null): Promise<Song[]> {
-  const audio = files
+async function runImport(files: File[], folderId: string | null): Promise<ImportResult> {
+  // macOS leaves a hidden "._song.mp3" next to songs on some disks.
+  const visible = files.filter((f) => !f.name.startsWith('.'));
+  const audio = visible
     .filter((f) => isAudioName(f.name) || f.type.startsWith('audio/'))
-    // Added from last to first, so that "newest first" shows an album in its own order.
+    // Added from last to first, so that "newest first" shows them in their own order.
     .sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));
-  const images = files.filter((f) => /\.(jpe?g|png|webp)$/i.test(f.name) && !f.name.startsWith('.'));
+  const images = visible.filter((f) => /\.(jpe?g|png|webp)$/i.test(f.name));
   const covers = new Map<string, ReturnType<typeof prepareCover>>();
-  const coverFor = (directory: string) => {
+  /** The picture lies next to the songs, or one folder above the discs of an album. */
+  const coverFor = (directory: string): ReturnType<typeof prepareCover> => {
     if (!covers.has(directory)) {
-      const image = pickCoverFile(images.filter((f) => directoryOf(f) === directory));
-      covers.set(directory, image ? prepareCover(image) : Promise.resolve({}));
+      const image = pickCoverFile(images.filter((f) => albumOf(f.webkitRelativePath)?.directory === directory));
+      const above = DISC.test(directory.split('/').at(-1)!) ? directory.split('/').slice(0, -1).join('/') : '';
+      covers.set(directory, image ? prepareCover(image) : above ? coverFor(above) : Promise.resolve({}));
     }
     return covers.get(directory)!;
   };
 
-  const added: Song[] = [];
+  const place = (s: Pick<Song, 'folderId' | 'fileName' | 'size'>) => `${s.folderId}/${s.size}/${s.fileName}`;
+  const before = new Set(get().songs.map(place));
+  const result: ImportResult = { added: [], known: 0, failed: 0 };
+  const albums = new Map<string, string[]>();
   try {
-    for (const file of audio) {
-      set({ importing: { done: added.length + 1, total: audio.length } });
-      const blob = withAudioType(file, file.name);
-      const tags = await readTags(blob, file.name);
-      const parent = parentOf(file);
-      const song: Song = {
-        ...tags,
-        ...(tags.cover || !parent ? {} : await coverFor(directoryOf(file))),
-        id: newId(),
-        fileId: newId(),
-        folderId: parent ? (await createFolder(parent)).id : folderId,
-        fileName: file.name,
-        size: blob.size,
-        // Songs added in one go keep their order even within the same millisecond.
-        addedAt: get().songs.reduce((latest, s) => Math.max(latest, s.addedAt + 1), Date.now()),
-        fav: false,
-      };
-      const tx = (await db).transaction(['songs', 'files'], 'readwrite');
-      await Promise.all([
-        tx.objectStore('files').put(blob, song.fileId),
-        tx.objectStore('songs').put(song),
-        tx.done,
-      ]);
-      set({ songs: [...get().songs, song] });
-      added.push(song);
+    for (const [i, file] of audio.entries()) {
+      set({ importing: { done: i + 1, total: audio.length } });
+      try {
+        const blob = withAudioType(file, file.name);
+        const tags = await readTags(blob, file.name);
+        const album = albumOf(file.webkitRelativePath);
+        const name = album && (album.name || tags.album || album.directory);
+        // The chosen folder may have been deleted in the meantime.
+        const chosen = get().folders.some((f) => f.id === folderId) ? folderId : null;
+        const target = name ? folderNamed(name)?.id : chosen;
+        if (target !== undefined && before.has(place({ folderId: target, fileName: file.name, size: blob.size }))) {
+          result.known++;
+          continue;
+        }
+        const song: Song = {
+          ...tags,
+          ...(tags.cover || !album ? {} : await coverFor(album.directory)),
+          disc: album?.disc ?? tags.disc,
+          id: newId(),
+          fileId: newId(),
+          folderId: name ? (await createFolder(name)).id : chosen,
+          fileName: file.name,
+          size: blob.size,
+          // Songs added in one go keep their order even within the same millisecond.
+          addedAt: get().songs.reduce((latest, s) => Math.max(latest, s.addedAt + 1), Date.now()),
+          fav: false,
+        };
+        await db(async (d) => {
+          const tx = d.transaction(['songs', 'files'], 'readwrite');
+          await Promise.all([
+            tx.objectStore('files').put(blob, song.fileId),
+            tx.objectStore('songs').put(song),
+            tx.done,
+          ]);
+        });
+        set({ songs: [...get().songs, song] });
+        result.added.push(song);
+        if (name) albums.set(song.folderId!, [...(albums.get(song.folderId!) ?? []), song.id]);
+      } catch (error) {
+        // Without space the rest would fail too. Otherwise one bad file must not stop the others.
+        if (error instanceof DOMException && error.name === 'QuotaExceededError') throw error;
+        console.warn('Could not add', file.name, error);
+        result.failed++;
+      }
     }
   } finally {
+    for (const [album, ids] of albums) await placeInAlbum(album, ids);
     set({ importing: null });
   }
-  if (added.length) void navigator.storage?.persist?.();
-  return added;
+  if (result.added.length) void navigator.storage?.persist?.();
+  return result;
 }
 
 /** The album all these songs share, if there are at least two of them. */
@@ -156,18 +237,37 @@ export function commonAlbum(songs: Song[]): string | null {
   return album && songs.length > 1 && songs.every((s) => s.album === album) ? album : null;
 }
 
-const COVER_SCAN = 1;
+/** Puts loose songs into a folder as an album. */
+export async function groupAsAlbum(name: string, ids: string[]): Promise<Folder> {
+  const folder = await createFolder(name);
+  await moveSongs(ids, folder.id);
+  await placeInAlbum(folder.id, ids);
+  return folder;
+}
 
-/** Looks once more for covers that an earlier version of the app could not read. */
-export async function rescanCovers() {
-  const d = await db;
-  if ((await d.get('kv', 'coverScan')) === COVER_SCAN) return;
-  for (const { id, fileName } of get().songs.filter((s) => !s.cover)) {
-    if (!findSong(id)) continue;
-    const { cover, tint } = await readTags(await getAudio(id), fileName);
-    if (cover) await patchSongs(new Set([id]), { cover, tint });
+const SCAN = 2;
+
+/** Adds what an earlier version of the app did not read: covers (1) and the order of albums (2). */
+export async function rescan() {
+  const done = ((await db((d) => d.get('kv', 'coverScan'))) as number | undefined) ?? 0;
+  if (done >= SCAN) return;
+  const albums = get().folders.filter((f) => {
+    const songs = get().songs.filter((s) => s.folderId === f.id);
+    return commonAlbum(songs) && songs.every((s) => s.position === undefined);
+  });
+  const ordered = new Set(albums.map((f) => f.id));
+  for (const { id, fileName, cover, folderId } of get().songs) {
+    if (!((done < 1 && !cover) || (folderId && ordered.has(folderId))) || !findSong(id)) continue;
+    try {
+      const tags = await readTags(await getAudio(id), fileName);
+      const found = !cover && tags.cover ? { cover: tags.cover, tint: tags.tint } : {};
+      await patchSongs(new Set([id]), { ...found, disc: tags.disc, track: tags.track });
+    } catch (error) {
+      console.warn('Could not read again', fileName, error);
+    }
   }
-  await d.put('kv', COVER_SCAN, 'coverScan');
+  for (const id of ordered) await placeInAlbum(id, get().songs.filter((s) => s.folderId === id).map((s) => s.id));
+  await db((d) => d.put('kv', SCAN, 'coverScan'));
 }
 
 // ---------- Folders ----------
@@ -181,7 +281,7 @@ export async function createFolder(name: string): Promise<Folder> {
   if (existing) return existing;
   const folder = { id: newId(), name: name.trim(), createdAt: Date.now() };
   set({ folders: [...get().folders, folder] });
-  await (await db).put('folders', folder);
+  await db((d) => d.put('folders', folder));
   return folder;
 }
 
@@ -190,31 +290,31 @@ export async function renameFolder(id: string, name: string): Promise<Folder> {
   const target = folderNamed(name);
   if (target && target.id !== id) {
     const moved = get().songs.filter((s) => s.folderId === id).map((s) => s.id);
-    await patchSongs(new Set(moved), { folderId: target.id });
+    await moveSongs(moved, target.id);
     set({ folders: get().folders.filter((f) => f.id !== id) });
-    await (await db).delete('folders', id);
+    await db((d) => d.delete('folders', id));
     return target;
   }
   const folder = { ...get().folders.find((f) => f.id === id)!, name: name.trim() };
   set({ folders: get().folders.map((f) => (f.id === id ? folder : f)) });
-  await (await db).put('folders', folder);
+  await db((d) => d.put('folders', folder));
   return folder;
 }
 
 export async function deleteFolder(id: string) {
   await deleteSongs(get().songs.filter((s) => s.folderId === id));
   set({ folders: get().folders.filter((f) => f.id !== id) });
-  await (await db).delete('folders', id);
+  await db((d) => d.delete('folders', id));
 }
 
 // ---------- Songs ----------
 
-export const moveSongs = (ids: string[], folderId: string | null) => patchSongs(new Set(ids), { folderId });
+export const moveSongs = (ids: string[], folderId: string | null) => patchSongs(new Set(ids), { folderId, position: undefined });
 
 export async function copySong(id: string, folderId: string | null) {
-  const copy: Song = { ...findSong(id)!, id: newId(), folderId, addedAt: Date.now(), fav: false };
+  const copy: Song = { ...findSong(id)!, id: newId(), folderId, position: undefined, addedAt: Date.now(), fav: false };
   set({ songs: [...get().songs, copy] });
-  await (await db).put('songs', copy);
+  await db((d) => d.put('songs', copy));
 }
 
 /** Bytes the library takes up in the phone. Copies of a song share one audio file. */
@@ -227,7 +327,7 @@ export function librarySize(songs: Song[]): number {
 export async function deleteEverything() {
   await deleteSongs(get().songs);
   set({ folders: [] });
-  await (await db).clear('folders');
+  await db((d) => d.clear('folders'));
 }
 
 let onRemoved: (ids: string[]) => void = () => {};
@@ -241,12 +341,14 @@ export async function deleteSongs(gone: Song[]) {
   const stillUsed = new Set(songs.map((s) => s.fileId));
   set({ songs });
   onRemoved([...ids]);
-  const tx = (await db).transaction(['songs', 'files'], 'readwrite');
-  await Promise.all([
-    ...gone.map((s) => tx.objectStore('songs').delete(s.id)),
-    ...gone.filter((s) => !stillUsed.has(s.fileId)).map((s) => tx.objectStore('files').delete(s.fileId)),
-    tx.done,
-  ]);
+  await db(async (d) => {
+    const tx = d.transaction(['songs', 'files'], 'readwrite');
+    await Promise.all([
+      ...gone.map((s) => tx.objectStore('songs').delete(s.id)),
+      ...gone.filter((s) => !stillUsed.has(s.fileId)).map((s) => tx.objectStore('files').delete(s.fileId)),
+      tx.done,
+    ]);
+  });
 }
 
 export const toggleFavorite = (song: Song) => patchSongs(new Set([song.id]), { fav: !song.fav });

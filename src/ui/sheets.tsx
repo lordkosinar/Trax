@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { songCount, t } from '../i18n';
 import {
-  copySong, createFolder, deleteFolder, deleteSongs, folderNamed, getAudio, library, moveSongs, renameFolder,
+  copySong, createFolder, deleteFolder, deleteSongs, folderNamed, getAudio, groupAsAlbum, library, moveSongs, renameFolder,
   toggleFavorite,
 } from '../library';
 import type { Folder, Song } from '../types';
@@ -69,8 +69,7 @@ function WaitingSheet({ kind, close, pickFiles }: SheetActions & { kind: PickKin
 function AlbumSheet({ name, songs, close }: SheetActions & { name: string; songs: Song[] }) {
   const group = async () => {
     close();
-    const folder = await createFolder(name);
-    await moveSongs(songs.map((s) => s.id), folder.id);
+    const folder = await groupAsAlbum(name, songs.map((s) => s.id));
     notify(t('movedTo', { f: folder.name }));
   };
   return (
@@ -121,7 +120,9 @@ function NewFolderSheet({ close }: SheetActions) {
       <TextForm
         label={t('folderName')}
         button={t('create')}
+        note={(name) => (folderNamed(name) ? t('albumExists') : undefined)}
         onSubmit={(name) => {
+          if (folderNamed(name)) return;
           createFolder(name).catch(reportError);
           close();
         }}

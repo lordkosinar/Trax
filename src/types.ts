@@ -5,6 +5,8 @@ export interface Tags {
   artist: string;
   album: string;
   duration: number;
+  disc?: number;
+  track?: number;
   cover?: Blob;
   tint?: RGB;
 }
@@ -15,6 +17,8 @@ export interface Song extends Tags {
   fileId: string;
   /** null = not in any folder. */
   folderId: string | null;
+  /** Place in an album added as a whole. Songs put into a folder by hand have none. */
+  position?: number;
   fileName: string;
   size: number;
   addedAt: number;
