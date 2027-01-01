@@ -77,11 +77,21 @@ export function neighbour(
 const step = (direction: 1 | -1, wrap: boolean, from = get().current) =>
   from ? neighbour(get().queue, from, direction, wrap, (k) => !!findSong(k)) : null;
 
+/**
+ * Tells iOS that this is a music player. Otherwise it takes the sound output away from a paused app that it
+ * puts to sleep, and playing on is then silent. Repeated, because iOS may forget it during a long pause.
+ */
+function claimSound() {
+  const { audioSession } = navigator as Navigator & { audioSession?: { type: string } };
+  if (audioSession) audioSession.type = 'playback';
+}
+
 /** Points the element at a song. Stays synchronous: iOS allows nothing slower on a locked phone. */
 function start(key: string, source: string, from = 0) {
   if (url && url !== source) URL.revokeObjectURL(url);
   url = source;
   stale = false;
+  claimSound();
   loadedKey = key;
   audio.src = source;
   if (from) audio.addEventListener('loadedmetadata', () => loadedKey === key && (audio.currentTime = from), { once: true });
@@ -102,6 +112,7 @@ function start(key: string, source: string, from = 0) {
  */
 function resume(reconnect = stale, from = audio.ended ? 0 : audio.currentTime) {
   if (reconnect && audio.paused && loadedKey && url) return start(loadedKey, url, from);
+  claimSound();
   if (audio.currentTime !== from) audio.currentTime = from;
   audio.play().catch(() => {});
 }
