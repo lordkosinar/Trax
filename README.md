@@ -60,3 +60,5 @@ npm run build    # výsledok v dist/
 - Prehrávač sa pri zmene skladby sám nerozbalí. Zbalí ho iba šípka; ťuknutie na cover alebo názov ukáže skladbu v knižnici.
 - Potiahnutie z ľavého okraja je krok späť.
 - Tlačidlá na zamknutej ploche sa registrujú pri každom spustení prehrávania. Inak ich iOS zabudne a ukáže len posun o 10 sekúnd.
+- Po pauze zo zamknutej plochy alebo zo slúchadiel sa skladba pripojí nanovo na tom istom mieste. iOS by ju inak vedel „hrať“ bez zvuku ([WebKit 295518](https://bugs.webkit.org/show_bug.cgi?id=295518)).
+- `id` v `public/manifest.webmanifest` musí byť holé meno bez cesty. Inak ťuknutie na prehrávač na zamknutej ploche otvorí inú appku z plochy ([WebKit 267810](https://bugs.webkit.org/show_bug.cgi?id=267810)). iOS ho číta len pri pridaní ikony a nová ikona má prázdnu knižnicu.

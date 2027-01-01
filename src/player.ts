@@ -41,6 +41,8 @@ let failures: number | null = null;
 /** Increases with every new request, so that a slow, outdated one can be dropped. */
 let request = 0;
 let unlocked = false;
+/** Paused while the app was out of sight. See resume(). */
+let stale = false;
 
 /**
  * iOS lets an audio element start only during a tap. Reading the song takes a moment,
@@ -79,6 +81,7 @@ const step = (direction: 1 | -1, wrap: boolean, from = get().current) =>
 function start(key: string, source: string, from = 0) {
   if (url && url !== source) URL.revokeObjectURL(url);
   url = source;
+  stale = false;
   loadedKey = key;
   audio.src = source;
   if (from) audio.addEventListener('loadedmetadata', () => loadedKey === key && (audio.currentTime = from), { once: true });
@@ -91,6 +94,16 @@ function start(key: string, source: string, from = 0) {
     if (error.name !== 'AbortError' && error.name !== 'NotSupportedError') set({ playing: false });
   });
   void prepareNext();
+}
+
+/**
+ * Goes on after a pause. Once iOS has put a paused app to sleep or the headphones have changed, the element
+ * may "play" without any sound (WebKit bug 295518). Giving it the same song again connects it anew.
+ */
+function resume(reconnect = stale, from = audio.ended ? 0 : audio.currentTime) {
+  if (reconnect && audio.paused && loadedKey && url) return start(loadedKey, url, from);
+  if (audio.currentTime !== from) audio.currentTime = from;
+  audio.play().catch(() => {});
 }
 
 /** Loads the following song in advance, so it can follow without a gap. */
@@ -154,7 +167,7 @@ export function toggle() {
     // A song that had played to its end starts again.
     load(current, duration && position > duration - 1 ? 0 : position).catch(onError);
   } else if (audio.paused) {
-    audio.play().catch(() => {});
+    resume();
   } else {
     audio.pause();
   }
@@ -179,8 +192,7 @@ export function previous() {
 
 function restart() {
   if (!loadedKey) return;
-  audio.currentTime = 0;
-  audio.play().catch(() => {});
+  resume(stale, 0);
 }
 
 export function seek(position: number) {
@@ -239,6 +251,7 @@ audio.addEventListener('ended', () => {
 });
 audio.addEventListener('play', () => loadedKey && set({ playing: true }));
 audio.addEventListener('pause', () => {
+  if (document.hidden) stale = true;
   set({ playing: false });
   void saveSession();
 });
@@ -311,7 +324,8 @@ function registerButtons() {
       // Older systems do not know every action.
     }
   };
-  on('play', () => void audio.play().catch(() => {}));
+  // Also what headphones send when they are put back in.
+  on('play', () => resume(true));
   on('pause', () => audio.pause());
   on('seekto', (d) => d.seekTime != null && seek(d.seekTime));
   // iOS has room for one pair only: skipping by seconds would push out previous and next.
@@ -329,6 +343,7 @@ audio.addEventListener('playing', () => {
 });
 addEventListener('pageshow', registerButtons);
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden && audio.paused) stale = true;
   if (!document.hidden) registerButtons();
   else if (get().current) void saveSession();
 });

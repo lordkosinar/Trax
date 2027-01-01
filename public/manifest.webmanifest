@@ -2,7 +2,7 @@
   "name": "Trax",
   "short_name": "Trax",
   "description": "Offline player for your own recordings.",
-  "id": "./",
+  "id": "trax",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
